@@ -1,88 +1,88 @@
 mod animation;
 mod api;
+mod app_watch;
 mod appmenu;
 mod apps;
-mod app_watch;
 mod backend;
+mod brightness;
 mod cursor;
+mod debug_checks;
 mod desktop;
-mod tray;
-mod tray_icon;
-mod notifications;
-mod sounds;
-mod typing_sound;
-mod xwayland;
-mod x11_wm;
+mod game_mode;
 mod gtk_menu;
+mod gtk_shell;
+mod gtk_theme;
 mod hot_corners;
-mod spaces;
 mod larvis;
 mod mission;
 mod night;
-mod brightness;
-mod gtk_theme;
-mod gtk_shell;
-mod debug_checks;
-mod game_mode;
+mod notifications;
+mod sounds;
+mod spaces;
+mod tray;
+mod tray_icon;
+mod typing_sound;
+mod x11_wm;
+mod xwayland;
 use feather_ui::cpu_profile;
 mod drm_backend;
-mod monitors;
 mod handlers;
 mod icons;
 mod input;
+mod monitors;
 mod pointer_constraints;
 mod shortcuts;
 
 const LARVIS_DESKTOP_ID: &str = "org.feather.LarvisDesktop";
-mod key_repeat;
 mod audio_hud;
-mod launchpad;
-mod render;
-mod raster;
-mod rounded;
-mod ring;
-mod screenshot;
-mod screencast;
-mod pw_cast;
-mod settings;
-mod system_settings;
-mod system_preferences;
-mod wallpaper;
-mod file_portal;
-mod file_manager1;
-mod dbus_auth;
-mod polkit_agent;
 mod auth_dialog;
+mod dbus_auth;
+mod file_manager1;
+mod file_portal;
 mod first_run;
-mod shortcuts_guide;
-mod session_lock;
-mod lock_auth;
-mod power;
-mod trash;
+mod key_repeat;
 mod labwc;
+mod launchpad;
+mod lock_auth;
+mod polkit_agent;
+mod power;
+mod pw_cast;
+mod raster;
+mod render;
+mod ring;
+mod rounded;
+mod screencast;
+mod screenshot;
+mod session_lock;
+mod settings;
 mod shell;
+mod shortcuts_guide;
+mod system_preferences;
+mod system_settings;
+mod trash;
+mod wallpaper;
 use feather_ui::text;
 mod banner;
 mod battery;
 mod clipboard;
-mod foreign_toplevel;
-mod layer_shell;
+mod control_panel;
+mod controls;
+mod drop_shelf;
 mod emoji;
+mod foreign_toplevel;
+mod glass;
+mod layer_shell;
+mod menu_hud;
+mod mpris;
+mod pip;
 mod scratch;
 mod space_layout;
-mod glass;
-mod drop_shelf;
-mod menu_hud;
-mod pip;
 mod spotlight;
 mod theme;
 mod tiling;
-mod window_memory;
 mod ui_raster;
 mod window;
-mod controls;
-mod mpris;
-mod control_panel;
+mod window_memory;
 
 use std::{
     sync::Arc,
@@ -144,10 +144,15 @@ use crate::{
 #[derive(Debug, Clone)]
 pub enum DragSource {
     /// A registry app shown in the Dock (pinned or running)
-    DockApp { id: String, pinned: bool },
+    DockApp {
+        id: String,
+        pinned: bool,
+    },
     /// A running app without .desktop entry or a minimized window: click only
     DockOther,
-    Launchpad { app: usize },
+    Launchpad {
+        app: usize,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -308,6 +313,9 @@ pub struct FeatherCompositor {
     pub output: Output,
     pub monitors: Vec<crate::monitors::Monitor>,
     pub monitor_preferences: Vec<crate::monitors::Placement>,
+    pub output_preferences: crate::monitors::Preferences,
+    pub output_change: Option<crate::monitors::Change>,
+    pub virtual_displays: Option<Vec<crate::monitors::Connector>>,
     pub monitor_layout_loaded: bool,
     pub preview_monitor: Option<String>,
 
@@ -351,7 +359,8 @@ pub struct FeatherCompositor {
     /// MIME types of a program's clipboard selection (empty when the compositor owns it)
     pub client_clipboard_mimes: Vec<String>,
     /// Finished screenshots (encoded off the event loop) come back here
-    pub screenshot_tx: smithay::reexports::calloop::channel::Sender<Option<crate::screenshot::Finished>>,
+    pub screenshot_tx:
+        smithay::reexports::calloop::channel::Sender<Option<crate::screenshot::Finished>>,
     pub screencast: crate::screencast::ScreenRecorderState,
     /// Демонстрация экрана через PipeWire (портал ScreenCast)
     pub casts: crate::pw_cast::ScreenCasts,
@@ -400,7 +409,7 @@ pub struct FeatherCompositor {
     pub system_worker: Option<crate::system_preferences::Worker>,
     pub display_modes: Vec<crate::system_settings::Mode>,
     pub display_name: String,
-    pub pending_display: Option<(usize,u64,f64)>,
+    pub pending_display: Option<(crate::system_settings::Mode, u64, f64)>,
     pub display_generation: u64,
     pub display_preference: Option<crate::settings::Display>,
     pub screen_capture_policy: crate::file_portal::ScreenCapturePolicy,
@@ -424,7 +433,10 @@ impl FeatherCompositor {
         self.auto_minimize_displaced_fullscreen();
         self.keep_child_dialogs_above_parents();
         self.sync_pip_topbar();
-        let top = self.windows.iter().rposition(|w| w.is_visible() && !w.pip_ghost && !self.auxiliary_game_window(w));
+        let top = self
+            .windows
+            .iter()
+            .rposition(|w| w.is_visible() && !w.pip_ghost && !self.auxiliary_game_window(w));
         // The desktop keeps the keyboard until another window comes to the front
         if self.shell.desktop.focused && top.map(|i| self.windows[i].id) != self.desktop_focus_top {
             self.shell.desktop.focused = false;
@@ -441,7 +453,17 @@ impl FeatherCompositor {
         }
         let modal = self.auth.is_open() || self.modal_keyboard_wanted();
         self.modal_keyboard_focus = self.modal_keyboard_wanted();
-        let target = if self.lock.active {self.lock_focus()} else if modal || self.shell.switcher.is_some() || self.shell.ring.is_some() {None} else if let Some(layer) = self.layer_keyboard_target() {Some(layer)} else if desktop {None} else {top.and_then(|i| self.windows[i].wl_surface().cloned())};
+        let target = if self.lock.active {
+            self.lock_focus()
+        } else if modal || self.shell.switcher.is_some() || self.shell.ring.is_some() {
+            None
+        } else if let Some(layer) = self.layer_keyboard_target() {
+            Some(layer)
+        } else if desktop {
+            None
+        } else {
+            top.and_then(|i| self.windows[i].wl_surface().cloned())
+        };
         let keyboard = self.keyboard.clone();
         if keyboard.current_focus() != target {
             self.clear_all_forwarded_pressed_keys();
@@ -462,7 +484,11 @@ impl FeatherCompositor {
     /// Mints a compositor-owned `xdg_activation_v1` token (10 s TTL) for launches, tray clicks,
     /// and notification actions so single-instance programs raise cleanly.
     pub(crate) fn mint_activation_token(&mut self) -> String {
-        let token = self.xdg_activation_state.create_external_token(None).0.clone();
+        let token = self
+            .xdg_activation_state
+            .create_external_token(None)
+            .0
+            .clone();
         let value = token.as_str().to_string();
         let _ = self.loop_handle.insert_source(
             Timer::from_duration(Duration::from_secs(10)),
@@ -578,7 +604,11 @@ impl FeatherCompositor {
                 continue;
             }
             if let Some(pid) = self.parent_window_id_of(i) {
-                if self.windows.iter().any(|p| p.id == pid && p.mapped && !p.minimized) {
+                if self
+                    .windows
+                    .iter()
+                    .any(|p| p.id == pid && p.mapped && !p.minimized)
+                {
                     edges.push((w.id, pid));
                 }
             }
@@ -590,8 +620,10 @@ impl FeatherCompositor {
         if !enforce_child_dialog_order(&mut order, &edges) {
             return;
         }
-        let mut old: Vec<Option<ManagedWindow>> =
-            std::mem::take(&mut self.windows).into_iter().map(Some).collect();
+        let mut old: Vec<Option<ManagedWindow>> = std::mem::take(&mut self.windows)
+            .into_iter()
+            .map(Some)
+            .collect();
         let mut reordered = Vec::with_capacity(old.len());
         for id in order {
             if let Some(slot) = old
@@ -705,7 +737,9 @@ impl FeatherCompositor {
             AppKey::App(i) => self.app_registry.apps.get(i).is_some_and(|a| a.is_game),
             AppKey::Window(_) => false,
         };
-        let xwayland = w.wl_surface().is_some_and(crate::xwayland::is_xwayland_surface);
+        let xwayland = w
+            .wl_surface()
+            .is_some_and(crate::xwayland::is_xwayland_surface);
         let pointer_constrained = self
             .active_constraint
             .as_ref()
@@ -741,7 +775,10 @@ impl FeatherCompositor {
                 }
                 if locked_or_blanked {
                     Some(true)
-                } else if w.activated || mission || (!w.minimized && !w.off_space && self.animations.draws_window(w)) {
+                } else if w.activated
+                    || mission
+                    || (!w.minimized && !w.off_space && self.animations.draws_window(w))
+                {
                     Some(false)
                 } else {
                     None
@@ -789,7 +826,11 @@ impl FeatherCompositor {
         }
         let enabled = crate::game_mode::game_mode_enabled();
         let has_shown = !self.shown_windows.is_empty();
-        let any_game = enabled && self.windows.iter().any(|w| w.mapped && self.is_game_window(w));
+        let any_game = enabled
+            && self
+                .windows
+                .iter()
+                .any(|w| w.mapped && self.is_game_window(w));
         let any_hidden = enabled
             && self.windows.iter().any(|w| {
                 w.mapped
@@ -805,7 +846,9 @@ impl FeatherCompositor {
                 if !w.mapped || w.larvis || w.is_builtin() || self.auxiliary_game_window(w) {
                     continue;
                 }
-                let xwayland = w.wl_surface().is_some_and(crate::xwayland::is_xwayland_surface);
+                let xwayland = w
+                    .wl_surface()
+                    .is_some_and(crate::xwayland::is_xwayland_surface);
                 let wl_client_pid = w.wl_surface().and_then(crate::handlers::surface_client_pid);
                 let shown = !w.minimized && !w.off_space && (!has_shown || self.window_shown(w));
                 samples.push(crate::game_mode::WindowSample {
@@ -871,7 +914,12 @@ impl FeatherCompositor {
         {
             self.autostart_launched = true;
             let mut started = Vec::new();
-            for item in self.system_preferences.autostart.iter().filter(|i| i.enabled) {
+            for item in self
+                .system_preferences
+                .autostart
+                .iter()
+                .filter(|i| i.enabled)
+            {
                 crate::apps::spawn_wayland_command(&item.exec, &self.wayland_socket_name);
                 started.push(item.exec.clone());
             }
@@ -886,7 +934,11 @@ impl FeatherCompositor {
             self.needs_redraw = true;
             return;
         }
-        let image = if self.pointer_locked() { CursorImageStatus::Hidden } else { image };
+        let image = if self.pointer_locked() {
+            CursorImageStatus::Hidden
+        } else {
+            image
+        };
         let window = match &self.backend {
             crate::backend::Backend::Winit(b) => b.window(),
             crate::backend::Backend::Drm(_) => {
@@ -909,40 +961,55 @@ impl FeatherCompositor {
 
     pub fn apply_hidpi_scale(&mut self, new_scale: f64) {
         let clamped = new_scale.clamp(1.0, 2.5);
+        let ratio = self.scale_factor / clamped;
         self.scale_factor = clamped;
         set_ui_scale(clamped as f32);
 
-        let logical_w = ((self.phys_w as f64) / clamped).round().max(640.0) as i32;
-        let logical_h = ((self.phys_h as f64) / clamped).round().max(480.0) as i32;
-
-        let old:Vec<_>=self.monitors.iter().map(|m|m.info.clone()).collect();
+        let old: Vec<_> = self.monitors.iter().map(|m| m.info.clone()).collect();
+        let host_window_layout = !self.backend.is_drm()
+            && self.virtual_displays.is_none()
+            && !self.monitor_layout_loaded;
         for m in &mut self.monitors {
-            m.info.rect.w=(m.info.mode.width as f64/clamped).round().max(1.0) as i32;
-            m.info.rect.h=(m.info.mode.height as f64/clamped).round().max(1.0) as i32;
-            // Scale origins with the desktop so adjacent edges remain adjacent.
-            if let Some(before)=old.iter().find(|p|p.name==m.info.name){
-                let previous=before.mode.width as f64/before.rect.w as f64;
-                m.info.rect.x=(before.rect.x as f64*previous/clamped).round() as i32;
-                m.info.rect.y=(before.rect.y as f64*previous/clamped).round() as i32;
+            let r = &mut m.info.rect;
+            (r.w, r.h) = m.info.rotation.logical_size(m.info.mode, clamped);
+            if host_window_layout {
+                r.w = r.w.max(640);
+                r.h = r.h.max(480);
             }
+            r.x = (f64::from(r.x) * ratio).round() as i32;
+            r.y = (f64::from(r.y) * ratio).round() as i32;
         }
-        if self.monitors.len()==1 {let m=&mut self.monitors[0];m.info.mode.width=self.phys_w;m.info.mode.height=self.phys_h;m.info.mode.refresh=self.refresh_mhz;m.info.rect.w=logical_w;m.info.rect.h=logical_h;}
         self.cursor.clear_cache();
         for win in &mut self.windows {
-            win.dirty=true;
-            if let WindowBackend::Wayland(ref toplevel)=win.backend {
-                with_states(toplevel.wl_surface(),|states|fractional_scale::with_fractional_scale(states,|fs|fs.set_preferred_scale(crate::xwayland::preferred_scale(crate::xwayland::is_xwayland_surface(toplevel.wl_surface()), self.xwayland_hidpi, win.fullscreen, clamped))));
+            win.dirty = true;
+            if let WindowBackend::Wayland(ref toplevel) = win.backend {
+                with_states(toplevel.wl_surface(), |states| {
+                    fractional_scale::with_fractional_scale(states, |fs| {
+                        fs.set_preferred_scale(crate::xwayland::preferred_scale(
+                            crate::xwayland::is_xwayland_surface(toplevel.wl_surface()),
+                            self.xwayland_hidpi,
+                            win.fullscreen,
+                            clamped,
+                        ))
+                    })
+                });
                 // Static X11 clients may not redraw for a DPI change. A configure
                 // makes satellite commit its pending viewport even without damage.
-                if crate::xwayland::is_xwayland_surface(toplevel.wl_surface()) && toplevel.is_initial_configure_sent() {
+                if crate::xwayland::is_xwayland_surface(toplevel.wl_surface())
+                    && toplevel.is_initial_configure_sent()
+                {
                     toplevel.send_configure();
                 }
             }
         }
-        if let Some(surface)=self.pointer.current_focus().filter(crate::xwayland::is_xwayland_surface) {self.reenter_pointer_if_on(&surface);}
-        let pending=self.pending_display;let queued=self.system_settings.queued_mode;let confirming=self.system_settings.confirming;
+        if let Some(surface) = self
+            .pointer
+            .current_focus()
+            .filter(crate::xwayland::is_xwayland_surface)
+        {
+            self.reenter_pointer_if_on(&surface);
+        }
         self.finish_monitor_change(&old);
-        self.pending_display=pending;self.system_settings.queued_mode=queued;self.system_settings.confirming=confirming;
         self.needs_redraw = true;
     }
 
@@ -959,9 +1026,9 @@ impl FeatherCompositor {
             let id = self.next_win_id;
             self.next_win_id += 1;
             let offset = ((self.windows.len() as i32) % 5) * 30;
-            let r=self.monitor_at(self.pointer_location.x,self.pointer_location.y);
-            let x=r.x+(r.w/2-260+offset).max(32);
-            let y=r.y+(TOP_BAR_HEIGHT+54+offset).max(TOP_BAR_HEIGHT+12);
+            let r = self.monitor_at(self.pointer_location.x, self.pointer_location.y);
+            let x = r.x + (r.w / 2 - 260 + offset).max(32);
+            let y = r.y + (TOP_BAR_HEIGHT + 54 + offset).max(TOP_BAR_HEIGHT + 12);
             let mut win = ManagedWindow::new_builtin(id, kind, x, y);
             if kind == BuiltinWindowKind::ShortcutsGuide {
                 win.x = r.x + ((r.w - win.width) / 2).max(24);
@@ -972,9 +1039,24 @@ impl FeatherCompositor {
         }
         self.shell.dock_dirty = true;
         if !self.windows.is_empty() && !self.windows[self.windows.len() - 1].managed_layout {
-            let i=self.windows.len()-1;let r=self.window_monitor(i);let win=&mut self.windows[i];
-            win.resize_client(win.width.min(r.w-32),win.height.min(r.h-TOP_BAR_HEIGHT-48));
-            win.x=win.x.clamp(r.x,(r.x+r.w-win.width).max(r.x));
+            let i = self.windows.len() - 1;
+            let r = self.window_monitor(i);
+            let win = &mut self.windows[i];
+            if kind == BuiltinWindowKind::SystemSettings
+                && (self.backend.is_drm()
+                    || self.virtual_displays.is_some()
+                    || self.monitors.len() > 1)
+            {
+                if !win.maximized && !win.fullscreen && win.tiled.is_none() {
+                    crate::monitors::fit_settings_to_monitor(win, r);
+                }
+            } else {
+                win.resize_client(
+                    win.width.min(r.w - 32),
+                    win.height.min(r.h - TOP_BAR_HEIGHT - 48),
+                );
+                win.x = win.x.clamp(r.x, (r.x + r.w - win.width).max(r.x));
+            }
         }
         if kind == BuiltinWindowKind::AboutFeather && self.system_preferences.loaded {
             self.request_system_preference(crate::system_preferences::Command::Refresh);
@@ -984,7 +1066,12 @@ impl FeatherCompositor {
 
     /// Name shown in bold in the menu bar: the frontmost app, like macOS
     pub fn active_window_title(&self) -> String {
-        match self.windows.iter().rev().find(|w| w.is_visible() && !w.pip_ghost) {
+        match self
+            .windows
+            .iter()
+            .rev()
+            .find(|w| w.is_visible() && !w.pip_ghost)
+        {
             Some(w) => match self.app_key(w) {
                 AppKey::App(i) => self.app_registry.apps[i].name.clone(),
                 AppKey::Window(_) => w.title.clone(),
@@ -996,7 +1083,9 @@ impl FeatherCompositor {
     /// Which app a window belongs to (unknown apps are grouped by app_id)
     pub fn app_key(&self, w: &ManagedWindow) -> AppKey {
         // Proton/UMU uses this placeholder for unrelated games and helper windows.
-        if w.app_id.eq_ignore_ascii_case("steam_app_default") { return AppKey::Window(w.id); }
+        if w.app_id.eq_ignore_ascii_case("steam_app_default") {
+            return AppKey::Window(w.id);
+        }
         if let Some(i) = self.app_registry.app_for_app_id(&w.app_id) {
             return AppKey::App(i);
         }
@@ -1062,8 +1151,16 @@ impl FeatherCompositor {
                 target: DockTarget::App(i),
                 label: app.name.clone(),
                 icon: AppIcon::of(app),
-                windows: keys.iter().filter(|(k, _)| *k == AppKey::App(i)).count().min(255) as u8,
-                minimized: keys.iter().filter(|(k, w)| *k == AppKey::App(i) && w.minimized).count().min(255) as u8,
+                windows: keys
+                    .iter()
+                    .filter(|(k, _)| *k == AppKey::App(i))
+                    .count()
+                    .min(255) as u8,
+                minimized: keys
+                    .iter()
+                    .filter(|(k, w)| *k == AppKey::App(i) && w.minimized)
+                    .count()
+                    .min(255) as u8,
                 pinned: true,
             });
         }
@@ -1091,7 +1188,11 @@ impl FeatherCompositor {
                 label,
                 icon,
                 windows: keys.iter().filter(|(k, _)| k == key).count().min(255) as u8,
-                minimized: keys.iter().filter(|(k, w)| k == key && w.minimized).count().min(255) as u8,
+                minimized: keys
+                    .iter()
+                    .filter(|(k, w)| k == key && w.minimized)
+                    .count()
+                    .min(255) as u8,
                 pinned: false,
             });
         }
@@ -1113,7 +1214,11 @@ impl FeatherCompositor {
             target: DockTarget::Trash,
             label: "Корзина".into(),
             icon: AppIcon {
-                kind: if self.trash_full { crate::apps::IconKind::TrashFull } else { crate::apps::IconKind::TrashEmpty },
+                kind: if self.trash_full {
+                    crate::apps::IconKind::TrashFull
+                } else {
+                    crate::apps::IconKind::TrashEmpty
+                },
                 name: None,
             },
             windows: 0,
@@ -1146,21 +1251,38 @@ impl FeatherCompositor {
             .windows
             .iter()
             .rev()
-            .filter(|w| w.mapped && !w.larvis && (!w.minimized || w.auto_minimized) && !self.auxiliary_game_window(w))
-            .chain(self.windows.iter().rev().filter(|w| w.mapped && !w.larvis && w.minimized && !w.auto_minimized && !self.auxiliary_game_window(w)));
+            .filter(|w| {
+                w.mapped
+                    && !w.larvis
+                    && (!w.minimized || w.auto_minimized)
+                    && !self.auxiliary_game_window(w)
+            })
+            .chain(self.windows.iter().rev().filter(|w| {
+                w.mapped
+                    && !w.larvis
+                    && w.minimized
+                    && !w.auto_minimized
+                    && !self.auxiliary_game_window(w)
+            }));
         for w in order {
             let key = self.app_key(w);
             if items.iter().any(|i| i.key == key) {
                 continue;
             }
             let (label, icon) = self.icon_for_key(key, Some(w));
-            items.push(SwitcherItem { key, window_id:w.id, label, icon });
+            items.push(SwitcherItem {
+                key,
+                window_id: w.id,
+                label,
+                icon,
+            });
         }
         // Space changes update focus without moving windows in the global stacking order.
         // Anchor the actually focused app, preserving MRU order across all other spaces.
         if let Some(current) = self.focused_app() {
-            if let Some(i) = items.iter().position(|item| item.key==current) {
-                let current=items.remove(i);items.insert(0,current);
+            if let Some(i) = items.iter().position(|item| item.key == current) {
+                let current = items.remove(i);
+                items.insert(0, current);
             }
         }
         items
@@ -1203,7 +1325,12 @@ impl FeatherCompositor {
             .rev()
             .find(|w| w.pip && w.is_visible())
             .map(|w| (w.pip, w.pip_ghost));
-        let Some(top) = self.windows.iter().rev().find(|w| w.is_visible() && !w.pip_ghost && !w.larvis) else {
+        let Some(top) = self
+            .windows
+            .iter()
+            .rev()
+            .find(|w| w.is_visible() && !w.pip_ghost && !w.larvis)
+        else {
             return MenuContext {
                 space_mode,
                 shelf_open,
@@ -1221,7 +1348,11 @@ impl FeatherCompositor {
             .map(|w| (w.id, w.title.clone(), w.id == top.id, w.minimized))
             .collect();
         let pinned = match key {
-            AppKey::App(i) if self.app_registry.apps[i].id == crate::apps::AppRegistry::PERMANENT => None,
+            AppKey::App(i)
+                if self.app_registry.apps[i].id == crate::apps::AppRegistry::PERMANENT =>
+            {
+                None
+            }
             AppKey::App(i) => Some(self.is_pinned(i)),
             AppKey::Window(_) => None,
         };
@@ -1258,13 +1389,27 @@ impl FeatherCompositor {
         }
         self.leave_larvis_desktop();
         // In front of the Подложка: only its own windows can come forward without closing it
-        if self.shell.scratch_open && !self.windows.iter().any(|w| ids.contains(&w.id) && w.space == crate::scratch::SCRATCH_SPACE) {
+        if self.shell.scratch_open
+            && !self
+                .windows
+                .iter()
+                .any(|w| ids.contains(&w.id) && w.space == crate::scratch::SCRATCH_SPACE)
+        {
             self.set_scratch_open(false);
         }
         // Nothing of it on this desktop: go where its most recent window is
-        let here = self.windows.iter().any(|w| ids.contains(&w.id) && !w.minimized && w.space == self.spaces.current);
+        let here = self
+            .windows
+            .iter()
+            .any(|w| ids.contains(&w.id) && !w.minimized && w.space == self.spaces.current);
         if !here {
-            if let Some(id) = self.windows.iter().rev().find(|w| ids.contains(&w.id) && !w.minimized).map(|w| w.id) {
+            if let Some(id) = self
+                .windows
+                .iter()
+                .rev()
+                .find(|w| ids.contains(&w.id) && !w.minimized)
+                .map(|w| w.id)
+            {
                 self.reveal_window_space(id);
             }
         }
@@ -1332,7 +1477,7 @@ impl FeatherCompositor {
     }
 
     pub fn save_settings(&self) {
-        let settings=crate::settings::Settings {
+        let settings = crate::settings::Settings {
             show_about: self.show_about,
             restore_session: self.restore_session,
             caffeine: self.shell.caffeine,
@@ -1390,16 +1535,26 @@ impl FeatherCompositor {
             keybindings: self.keybindings.clone(),
             display: self.display_preference.clone(),
             monitor_layout: self.monitor_preferences.clone(),
+            output_preferences: self.output_preferences.clone(),
         };
-        if let Some(worker)=&self.preferences{worker.save(settings);}
+        if let Some(worker) = &self.preferences {
+            worker.save(settings);
+        }
     }
 
     /// Registry indices of pinned apps, in Dock order (unknown ids are skipped)
     pub fn pinned_indices(&self) -> Vec<usize> {
-        let permanent = self.app_registry.index_of(crate::apps::AppRegistry::PERMANENT);
+        let permanent = self
+            .app_registry
+            .index_of(crate::apps::AppRegistry::PERMANENT);
         // Old configs may omit Files; otherwise its saved position is authoritative.
         permanent
-            .filter(|_| !self.dock_pins.iter().any(|id| id == crate::apps::AppRegistry::PERMANENT))
+            .filter(|_| {
+                !self
+                    .dock_pins
+                    .iter()
+                    .any(|id| id == crate::apps::AppRegistry::PERMANENT)
+            })
             .into_iter()
             .chain(
                 self.dock_pins
@@ -1416,7 +1571,11 @@ impl FeatherCompositor {
 
     /// `at` is a place among the pinned icons the Dock shows (without this app), as dropped
     pub fn pin_app(&mut self, id: &str, at: Option<usize>) {
-        let shown: Vec<String> = self.pinned_indices().into_iter().map(|i| self.app_registry.apps[i].id.clone()).collect();
+        let shown: Vec<String> = self
+            .pinned_indices()
+            .into_iter()
+            .map(|i| self.app_registry.apps[i].id.clone())
+            .collect();
         let at = crate::apps::pin_position(&self.dock_pins, &shown, id, at);
         self.dock_pins.retain(|p| p != id);
         self.dock_pins.insert(at, id.to_string());
@@ -1435,7 +1594,13 @@ impl FeatherCompositor {
 
     // ───────── Dragging apps between Launchpad and the Dock ─────────
 
-    pub fn begin_icon_press(&mut self, source: DragSource, icon: AppIcon, label: String, click: ShellClickAction) {
+    pub fn begin_icon_press(
+        &mut self,
+        source: DragSource,
+        icon: AppIcon,
+        label: String,
+        click: ShellClickAction,
+    ) {
         let pos = self.pointer_location;
         self.icon_drag = Some(IconDrag {
             source,
@@ -1449,7 +1614,9 @@ impl FeatherCompositor {
     /// Pointer moved while an icon is pressed: start/continue dragging
     pub fn update_icon_drag(&mut self) {
         let pos = self.pointer_location;
-        let Some(drag) = self.icon_drag.as_mut() else { return };
+        let Some(drag) = self.icon_drag.as_mut() else {
+            return;
+        };
         if matches!(drag.source, DragSource::DockOther) {
             return;
         }
@@ -1477,12 +1644,19 @@ impl FeatherCompositor {
         }
         // Over a program's window: hand over to a real Wayland drag of a launcher file
         if let DragSource::Launchpad { app } = drag.source {
-            if self.windows.iter().any(|w| w.is_visible() && w.contains_point(pos.x, pos.y)) && self.launchpad_drag_to_client(app) {
+            if self
+                .windows
+                .iter()
+                .any(|w| w.is_visible() && w.contains_point(pos.x, pos.y))
+                && self.launchpad_drag_to_client(app)
+            {
                 self.needs_redraw = true;
                 return;
             }
         }
-        let Some(drag) = self.icon_drag.as_mut() else { return };
+        let Some(drag) = self.icon_drag.as_mut() else {
+            return;
+        };
         let can_pin = !matches!(drag.source, DragSource::DockApp { pinned: false, .. })
             || self.shell.dock_in_pinned_section(pos.x, pos.y);
         let gap = (can_pin && self.shell.dock_in_drop_zone(pos.x, pos.y))
@@ -1493,7 +1667,9 @@ impl FeatherCompositor {
 
     /// Button released: a click if the icon never moved, otherwise a drop
     pub fn finish_icon_press(&mut self) {
-        let Some(drag) = self.icon_drag.take() else { return };
+        let Some(drag) = self.icon_drag.take() else {
+            return;
+        };
         self.shell.set_ghost(None);
         self.shell.dock_dragging = false;
         let gap = self.shell.dock_gap.take();
@@ -1503,7 +1679,9 @@ impl FeatherCompositor {
 
         // A blocked drag must not turn into a launch/activation at its release point.
         let pos = self.pointer_location;
-        if self.dock_locked && ((pos.x - drag.start.0).hypot(pos.y - drag.start.1) >= 6.0 || drag.active) {
+        if self.dock_locked
+            && ((pos.x - drag.start.0).hypot(pos.y - drag.start.1) >= 6.0 || drag.active)
+        {
             return;
         }
         if !drag.active {
@@ -1547,17 +1725,22 @@ impl FeatherCompositor {
                 self.shell.dock_dirty = true;
                 self.needs_redraw = true;
             }
-            let _ = self.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(200)), move |_, _, state| {
-                if state.shell.pending_bounce == Some(launch) {
-                    state.shell.pending_bounce = None;
-                    let appeared = state.windows.iter().any(|w| w.mapped && w.id >= first && state.app_key(w) == AppKey::App(i));
-                    if !appeared && state.animations.enabled() {
-                        state.shell.start_bounce(i, first, &mut state.fonts);
-                        state.needs_redraw = true;
+            let _ = self.loop_handle.insert_source(
+                Timer::from_duration(Duration::from_millis(200)),
+                move |_, _, state| {
+                    if state.shell.pending_bounce == Some(launch) {
+                        state.shell.pending_bounce = None;
+                        let appeared = state.windows.iter().any(|w| {
+                            w.mapped && w.id >= first && state.app_key(w) == AppKey::App(i)
+                        });
+                        if !appeared && state.animations.enabled() {
+                            state.shell.start_bounce(i, first, &mut state.fonts);
+                            state.needs_redraw = true;
+                        }
                     }
-                }
-                TimeoutAction::Drop
-            });
+                    TimeoutAction::Drop
+                },
+            );
         }
     }
 
@@ -1584,10 +1767,16 @@ impl FeatherCompositor {
 
     /// Stops the bounce once the launched app has a window (after the current jump)
     pub fn advance_bounce(&mut self) {
-        let Some(b) = self.shell.bounce.as_ref() else { return };
+        let Some(b) = self.shell.bounce.as_ref() else {
+            return;
+        };
         let (app, first) = (b.app, b.first_new_window);
         let now = Instant::now();
-        if self.windows.iter().any(|w| w.mapped && w.id >= first && self.app_key(w) == AppKey::App(app)) {
+        if self
+            .windows
+            .iter()
+            .any(|w| w.mapped && w.id >= first && self.app_key(w) == AppKey::App(app))
+        {
             if let Some(b) = self.shell.bounce.as_mut() {
                 b.finish(now);
             }
@@ -1610,29 +1799,55 @@ impl FeatherCompositor {
             items.push(self.dock_minimize_menu_item());
             items.push(self.dock_lock_menu_item());
             items.push(("Настройки Dock…".to_string(), DockMenuAction::DockSettings));
-            self.shell.open_dock_menu(target, anchor, items, &mut self.fonts);
+            self.shell
+                .open_dock_menu(target, anchor, items, &mut self.fonts);
             return;
         }
         let key = self.dock_target_key(target);
         let running = match target {
-            DockTarget::App(i) => self.windows.iter().any(|w| w.mapped && self.app_key(w) == AppKey::App(i)),
+            DockTarget::App(i) => self
+                .windows
+                .iter()
+                .any(|w| w.mapped && self.app_key(w) == AppKey::App(i)),
             DockTarget::Window(_) | DockTarget::Minimized(_) => true,
             DockTarget::Trash => false,
         };
         let mut items = Vec::new();
         if let (true, Some(key)) = (running, key) {
-            let front = self.windows.iter().rev().find(|w| w.is_visible()).map(|w| w.id);
+            let front = self
+                .windows
+                .iter()
+                .rev()
+                .find(|w| w.is_visible())
+                .map(|w| w.id);
             let mut min_count = 0usize;
-            for w in self.windows.iter().filter(|w| w.mapped && self.app_key(w) == key) {
+            for w in self
+                .windows
+                .iter()
+                .filter(|w| w.mapped && self.app_key(w) == key)
+            {
                 if w.minimized {
                     min_count += 1;
                 }
-                let mark = if Some(w.id) == front { "✓ " } else if w.minimized { "◇ " } else { "    " };
-                let title = if w.title.is_empty() { "Без названия".to_string() } else { w.title.chars().take(48).collect() };
+                let mark = if Some(w.id) == front {
+                    "✓ "
+                } else if w.minimized {
+                    "◇ "
+                } else {
+                    "    "
+                };
+                let title = if w.title.is_empty() {
+                    "Без названия".to_string()
+                } else {
+                    w.title.chars().take(48).collect()
+                };
                 items.push((format!("{mark}{title}"), DockMenuAction::Window(w.id)));
             }
             if min_count >= 2 && !matches!(target, DockTarget::Minimized(_)) {
-                items.push(("Развернуть все окна".to_string(), DockMenuAction::RestoreAllWindows));
+                items.push((
+                    "Развернуть все окна".to_string(),
+                    DockMenuAction::RestoreAllWindows,
+                ));
             }
         } else {
             items.push(("Открыть".to_string(), DockMenuAction::Open));
@@ -1646,7 +1861,10 @@ impl FeatherCompositor {
             if self.app_registry.apps[i].id == crate::apps::AppRegistry::PERMANENT {
                 // Files stays in the Dock, as Finder does
             } else if self.is_pinned(i) {
-                items.push(("Открепить от Dock".to_string(), DockMenuAction::RemoveFromDock));
+                items.push((
+                    "Открепить от Dock".to_string(),
+                    DockMenuAction::RemoveFromDock,
+                ));
             } else {
                 items.push(("Закрепить в Dock".to_string(), DockMenuAction::KeepInDock));
             }
@@ -1656,7 +1874,8 @@ impl FeatherCompositor {
         if running {
             items.push(("Завершить".to_string(), DockMenuAction::Quit));
         }
-        self.shell.open_dock_menu(target, anchor, items, &mut self.fonts);
+        self.shell
+            .open_dock_menu(target, anchor, items, &mut self.fonts);
     }
 
     fn dock_minimize_menu_item(&self) -> (String, DockMenuAction) {
@@ -1673,7 +1892,12 @@ impl FeatherCompositor {
 
     fn dock_lock_menu_item(&self) -> (String, DockMenuAction) {
         (
-            if self.dock_locked { "✓ Заблокировать Dock" } else { "Заблокировать Dock" }.into(),
+            if self.dock_locked {
+                "✓ Заблокировать Dock"
+            } else {
+                "Заблокировать Dock"
+            }
+            .into(),
             DockMenuAction::ToggleDockLock,
         )
     }
@@ -1694,9 +1918,11 @@ impl FeatherCompositor {
     fn dock_target_key(&self, target: DockTarget) -> Option<AppKey> {
         match target {
             DockTarget::App(i) => Some(AppKey::App(i)),
-            DockTarget::Window(id) | DockTarget::Minimized(id) => {
-                self.windows.iter().find(|w| w.id == id).map(|w| self.app_key(w))
-            }
+            DockTarget::Window(id) | DockTarget::Minimized(id) => self
+                .windows
+                .iter()
+                .find(|w| w.id == id)
+                .map(|w| self.app_key(w)),
             DockTarget::Trash => None,
         }
     }
@@ -1723,7 +1949,10 @@ impl FeatherCompositor {
     }
 
     pub fn toggle_launchpad(&mut self) {
-        tracing::debug!("toggle_launchpad: открыт={}", self.shell.launchpad.is_some());
+        tracing::debug!(
+            "toggle_launchpad: открыт={}",
+            self.shell.launchpad.is_some()
+        );
         if self.shell.launchpad.take().is_none() {
             self.shell.close_menus();
             self.shell.launchpad = Some(crate::launchpad::Launchpad::new(
@@ -1737,8 +1966,12 @@ impl FeatherCompositor {
 
     pub fn notification_update(&mut self, update: crate::notifications::Update) {
         match update {
-            crate::notifications::Update::Show(n) => self.shell.show_notification(*n, &self.app_registry),
-            crate::notifications::Update::Close(id) => { self.shell.close_notification(id); }
+            crate::notifications::Update::Show(n) => {
+                self.shell.show_notification(*n, &self.app_registry)
+            }
+            crate::notifications::Update::Close(id) => {
+                self.shell.close_notification(id);
+            }
         }
         if std::mem::take(&mut self.shell.notify_apps_changed) {
             self.save_settings();
@@ -1754,21 +1987,32 @@ impl FeatherCompositor {
         for event in std::mem::take(&mut self.shell.notification_events) {
             if let crate::shell::NotificationEvent::Sound(sound) = event {
                 if !self.lock.active && !self.shell.dnd_active() && self.shell.notify_sounds {
-                    if let Some(sounds)=&self.sounds {sounds.play(sound,100);}
+                    if let Some(sounds) = &self.sounds {
+                        sounds.play(sound, 100);
+                    }
                 }
                 continue;
             }
-            let Some(server) = &self.notifications else { continue };
+            let Some(server) = &self.notifications else {
+                continue;
+            };
             match event {
                 crate::shell::NotificationEvent::Closed(id, reason) => server.closed(id, reason),
                 crate::shell::NotificationEvent::Sound(_) => unreachable!(),
                 crate::shell::NotificationEvent::Invoked(id, key) => {
-                    let token = self.xdg_activation_state.create_external_token(None).0.clone();
+                    let token = self
+                        .xdg_activation_state
+                        .create_external_token(None)
+                        .0
+                        .clone();
                     let value = token.as_str().to_string();
-                    let _ = self.loop_handle.insert_source(Timer::from_duration(Duration::from_secs(10)), move |_, _, state| {
-                        state.xdg_activation_state.remove_token(&token);
-                        TimeoutAction::Drop
-                    });
+                    let _ = self.loop_handle.insert_source(
+                        Timer::from_duration(Duration::from_secs(10)),
+                        move |_, _, state| {
+                            state.xdg_activation_state.remove_token(&token);
+                            TimeoutAction::Drop
+                        },
+                    );
                     server.invoked(id, key, Some(value));
                 }
             }
@@ -1782,40 +2026,92 @@ impl FeatherCompositor {
         // closing or hiding it returns to the user's desktop, nothing else applies to it
         if self.larvis_shown {
             match action {
-                ShellClickAction::CloseFocused | ShellClickAction::MinimizeFocused => return self.leave_larvis_desktop(),
-                ShellClickAction::QuitFocusedApp | ShellClickAction::ZoomFocused | ShellClickAction::FullscreenFocused | ShellClickAction::TileFocused(_)
-                | ShellClickAction::TogglePinFocused | ShellClickAction::CycleSpaceMode | ShellClickAction::SetSpaceMode(_) | ShellClickAction::CycleTapeWidth | ShellClickAction::EqualizeSpaceLayout | ShellClickAction::ToggleDropShelf | ShellClickAction::OpenMenuHud | ShellClickAction::TogglePipFocused | ShellClickAction::TogglePipGhostFocused | ShellClickAction::TopbarPipClick(_) => return,
+                ShellClickAction::CloseFocused | ShellClickAction::MinimizeFocused => {
+                    return self.leave_larvis_desktop()
+                }
+                ShellClickAction::QuitFocusedApp
+                | ShellClickAction::ZoomFocused
+                | ShellClickAction::FullscreenFocused
+                | ShellClickAction::TileFocused(_)
+                | ShellClickAction::TogglePinFocused
+                | ShellClickAction::CycleSpaceMode
+                | ShellClickAction::SetSpaceMode(_)
+                | ShellClickAction::CycleTapeWidth
+                | ShellClickAction::EqualizeSpaceLayout
+                | ShellClickAction::ToggleDropShelf
+                | ShellClickAction::OpenMenuHud
+                | ShellClickAction::TogglePipFocused
+                | ShellClickAction::TogglePipGhostFocused
+                | ShellClickAction::TopbarPipClick(_) => return,
                 _ => {}
             }
         }
         match action {
             ShellClickAction::ToggleLarvisDesktop => self.toggle_larvis_desktop(),
-            ShellClickAction::SystemSettings(action)=>self.apply_system_setting(action),
+            ShellClickAction::SystemSettings(action) => self.apply_system_setting(action),
             ShellClickAction::None => {}
-            ShellClickAction::ToggleDoNotDisturb => self.apply_system_setting(crate::system_settings::Action::DoNotDisturb),
+            ShellClickAction::ToggleDoNotDisturb => {
+                self.apply_system_setting(crate::system_settings::Action::DoNotDisturb)
+            }
             ShellClickAction::SetBrightness(v) => self.set_brightness(v),
-            ShellClickAction::Tray {key,action,x,y} => {
+            ShellClickAction::Tray { key, action, x, y } => {
                 self.shell.close_menus();
-                let token=if matches!(action,crate::tray::Action::Activate|crate::tray::Action::Secondary) {
-                    let token=self.xdg_activation_state.create_external_token(None).0.clone();
-                    let value=token.as_str().to_string();
-                    let _=self.loop_handle.insert_source(Timer::from_duration(Duration::from_secs(10)),move|_,_,state|{
-                        state.xdg_activation_state.remove_token(&token);TimeoutAction::Drop
-                    });
+                let token = if matches!(
+                    action,
+                    crate::tray::Action::Activate | crate::tray::Action::Secondary
+                ) {
+                    let token = self
+                        .xdg_activation_state
+                        .create_external_token(None)
+                        .0
+                        .clone();
+                    let value = token.as_str().to_string();
+                    let _ = self.loop_handle.insert_source(
+                        Timer::from_duration(Duration::from_secs(10)),
+                        move |_, _, state| {
+                            state.xdg_activation_state.remove_token(&token);
+                            TimeoutAction::Drop
+                        },
+                    );
                     Some(value)
-                }else{None};
-                if let Some(tray)=&mut self.tray {
-                    let context=matches!(action,crate::tray::Action::Context);
-                    let generation=tray.interact(key.clone(),action,x,y,token);
-                    if context {self.shell.prepare_tray_menu(key,generation,x as f32);}
+                } else {
+                    None
+                };
+                if let Some(tray) = &mut self.tray {
+                    let context = matches!(action, crate::tray::Action::Context);
+                    let generation = tray.interact(key.clone(), action, x, y, token);
+                    if context {
+                        self.shell.prepare_tray_menu(key, generation, x as f32);
+                    }
                 }
             }
-            ShellClickAction::TrayMenu {generation,id} => {
-                if let Some(tray)=&self.tray{tray.click(generation,id,self.start_time.elapsed().as_millis() as u32);}
+            ShellClickAction::TrayMenu { generation, id } => {
+                if let Some(tray) = &self.tray {
+                    tray.click(generation, id, self.start_time.elapsed().as_millis() as u32);
+                }
             }
             ShellClickAction::TrayOverflow => {
-                let items=self.shell.tray_items.iter().enumerate().map(|(index,i)|((if i.title.is_empty(){&i.key}else{&i.title}).chars().take(48).collect(),DockMenuAction::Tray(index))).collect();
-                self.shell.open_context_menu(items,self.pointer_location.x as f32,TOP_BAR_HEIGHT as f32+4.0,&mut self.fonts);
+                let items = self
+                    .shell
+                    .tray_items
+                    .iter()
+                    .enumerate()
+                    .map(|(index, i)| {
+                        (
+                            (if i.title.is_empty() { &i.key } else { &i.title })
+                                .chars()
+                                .take(48)
+                                .collect(),
+                            DockMenuAction::Tray(index),
+                        )
+                    })
+                    .collect();
+                self.shell.open_context_menu(
+                    items,
+                    self.pointer_location.x as f32,
+                    TOP_BAR_HEIGHT as f32 + 4.0,
+                    &mut self.fonts,
+                );
             }
             ShellClickAction::LaunchpadLaunch(app) => {
                 self.shell.launchpad = None;
@@ -1823,24 +2119,34 @@ impl FeatherCompositor {
                 self.launch_app_instance(app);
             }
             ShellClickAction::Control(command) => {
-                if let Some(controls)=&self.controls {
-                    if let Err(e)=controls.send(command) { self.shell.cc.error=Some(e.into()); self.shell.overlay_dirty=true; }
+                if let Some(controls) = &self.controls {
+                    if let Err(e) = controls.send(command) {
+                        self.shell.cc.error = Some(e.into());
+                        self.shell.overlay_dirty = true;
+                    }
                 }
             }
             ShellClickAction::NetworkSettings => {
                 self.shell.close_menus();
-                self.apply_system_setting(crate::system_settings::Action::Page(crate::system_settings::Page::Network));
+                self.apply_system_setting(crate::system_settings::Action::Page(
+                    crate::system_settings::Page::Network,
+                ));
             }
             ShellClickAction::BluetoothSettings => {
                 self.shell.close_menus();
-                self.apply_system_setting(crate::system_settings::Action::Page(crate::system_settings::Page::Bluetooth));
+                self.apply_system_setting(crate::system_settings::Action::Page(
+                    crate::system_settings::Page::Bluetooth,
+                ));
             }
             ShellClickAction::SoundSettings => {
                 self.shell.close_menus();
-                self.apply_system_setting(crate::system_settings::Action::Page(crate::system_settings::Page::Sound));
+                self.apply_system_setting(crate::system_settings::Action::Page(
+                    crate::system_settings::Page::Sound,
+                ));
             }
             ShellClickAction::AppMenuActivate { generation, id } => {
-                self.appmenus.click(generation, id, self.start_time.elapsed().as_millis() as u32);
+                self.appmenus
+                    .click(generation, id, self.start_time.elapsed().as_millis() as u32);
             }
             ShellClickAction::LaunchApp(app_action, app_name) => match app_action {
                 AppAction::Exec(cmd) => {
@@ -1873,9 +2179,15 @@ impl FeatherCompositor {
                 self.shell.anchor_dock_target(target);
                 // Executed on release if the icon was not dragged, or as a direct click.
                 // Toggle only the frontmost window; activation from Alt+Tab/menus stays explicit.
-                if let Some(key) = self.dock_target_key(target).filter(|key| !matches!(target, DockTarget::Minimized(_)) && self.focused_app() == Some(*key)) {
+                if let Some(key) = self.dock_target_key(target).filter(|key| {
+                    !matches!(target, DockTarget::Minimized(_)) && self.focused_app() == Some(*key)
+                }) {
                     // Several windows: bring the next one forward; one window: minimize it
-                    let visible: Vec<usize> = (0..self.windows.len()).filter(|&i| self.windows[i].is_visible() && self.app_key(&self.windows[i]) == key).collect();
+                    let visible: Vec<usize> = (0..self.windows.len())
+                        .filter(|&i| {
+                            self.windows[i].is_visible() && self.app_key(&self.windows[i]) == key
+                        })
+                        .collect();
                     if visible.len() > 1 {
                         let w = self.windows.remove(visible[0]);
                         self.windows.push(w);
@@ -1903,12 +2215,21 @@ impl FeatherCompositor {
                 };
                 self.execute_shell_action(action);
             }
-            ShellClickAction::DockMenu(DockMenuAction::Desktop(action), _) => self.desktop_menu_action(action),
-            ShellClickAction::DockMenu(DockMenuAction::Tile(id, step), _) => self.tile_window_id(id, step),
+            ShellClickAction::DockMenu(DockMenuAction::Desktop(action), _) => {
+                self.desktop_menu_action(action)
+            }
+            ShellClickAction::DockMenu(DockMenuAction::Tile(id, step), _) => {
+                self.tile_window_id(id, step)
+            }
             ShellClickAction::DockMenu(action, target) => match action {
                 DockMenuAction::Tray(index) => {
-                    if let Some(item)=self.shell.tray_items.get(index){
-                        self.execute_shell_action(ShellClickAction::Tray{key:item.key.clone(),action:crate::tray::Action::Context,x:self.pointer_location.x as i32,y:TOP_BAR_HEIGHT});
+                    if let Some(item) = self.shell.tray_items.get(index) {
+                        self.execute_shell_action(ShellClickAction::Tray {
+                            key: item.key.clone(),
+                            action: crate::tray::Action::Context,
+                            x: self.pointer_location.x as i32,
+                            y: TOP_BAR_HEIGHT,
+                        });
                     }
                 }
                 DockMenuAction::Open if target == DockTarget::Trash => self.open_trash(),
@@ -1980,7 +2301,11 @@ impl FeatherCompositor {
                 }
                 DockMenuAction::Window(id) => {
                     let minimized = self.windows.iter().any(|w| w.id == id && w.minimized);
-                    self.execute_shell_action(if minimized { ShellClickAction::RestoreMinimizedWindow(id) } else { ShellClickAction::ActivateWindow(id) });
+                    self.execute_shell_action(if minimized {
+                        ShellClickAction::RestoreMinimizedWindow(id)
+                    } else {
+                        ShellClickAction::ActivateWindow(id)
+                    });
                 }
                 DockMenuAction::NewWindow => {
                     if let DockTarget::App(i) = target {
@@ -2018,14 +2343,18 @@ impl FeatherCompositor {
                 if command == crate::mpris::Command::Raise {
                     self.shell.close_menus();
                 }
-                if let Some(mpris) = &self.mpris { mpris.send(command); }
+                if let Some(mpris) = &self.mpris {
+                    mpris.send(command);
+                }
             }
             ShellClickAction::ToggleLayout => {
-                self.select_input_source((self.active_layout_index+1)%self.keyboard_config.layouts.len());
+                self.select_input_source(
+                    (self.active_layout_index + 1) % self.keyboard_config.layouts.len(),
+                );
             }
             ShellClickAction::CycleTheme => {
-                self.shell.wallpaper_prefs.changed=crate::wallpaper::unix_now();
-                self.shell.wallpaper_image=None;
+                self.shell.wallpaper_prefs.changed = crate::wallpaper::unix_now();
+                self.shell.wallpaper_image = None;
                 self.shell.theme = self.shell.theme.next();
                 self.shell.invalidate_wallpaper();
                 self.mark_builtin_windows_dirty();
@@ -2105,12 +2434,17 @@ impl FeatherCompositor {
                 recent.retain(|c| *c != ch);
                 recent.insert(0, ch);
                 recent.truncate(crate::clipboard::EMOJI_COLUMNS);
-                self.paste_clip(crate::clipboard::Clip { mime: "text/plain;charset=utf-8".into(), data: ch.to_string() });
+                self.paste_clip(crate::clipboard::Clip {
+                    mime: "text/plain;charset=utf-8".into(),
+                    data: ch.to_string(),
+                });
             }
             ShellClickAction::ToggleCaffeine => self.toggle_caffeine(),
             ShellClickAction::ToggleScratch => self.toggle_scratch(),
             ShellClickAction::CycleSpaceMode => self.cycle_current_space_mode(),
-            ShellClickAction::SetSpaceMode(mode) => self.set_space_mode(self.spaces.current, mode, true),
+            ShellClickAction::SetSpaceMode(mode) => {
+                self.set_space_mode(self.spaces.current, mode, true)
+            }
             ShellClickAction::CycleTapeWidth => self.space_layout_cycle_tape_width(),
             ShellClickAction::EqualizeSpaceLayout => self.space_layout_equalize(),
             ShellClickAction::ToggleDropShelf => self.toggle_drop_shelf(),
@@ -2119,7 +2453,7 @@ impl FeatherCompositor {
             ShellClickAction::TogglePipGhostFocused => self.toggle_focused_pip_ghost(),
             ShellClickAction::TopbarPipClick(left) => self.click_topbar_pip(left),
             ShellClickAction::ZoomFocused => {
-                if let Some(i)=self.windows.iter().rposition(|w|w.is_visible()){
+                if let Some(i) = self.windows.iter().rposition(|w| w.is_visible()) {
                     if self.windows[i].pip {
                         let id = self.windows[i].id;
                         let _ = self.set_window_pip_state(id, false, false, true);
@@ -2128,7 +2462,10 @@ impl FeatherCompositor {
                     } else if self.windows[i].managed_layout && self.current_space_managed() {
                         self.space_layout_toggle_zoom();
                     } else {
-                        let r=self.window_monitor(i);let w=&mut self.windows[i];w.resize_anchor=None;w.maximize_on(!w.maximized,r);
+                        let r = self.window_monitor(i);
+                        let w = &mut self.windows[i];
+                        w.resize_anchor = None;
+                        w.maximize_on(!w.maximized, r);
                     }
                 }
             }
@@ -2138,10 +2475,18 @@ impl FeatherCompositor {
             }
             ShellClickAction::OpenPath(path) => {
                 let quoted = path.to_string_lossy().replace('\'', "'\\''");
-                crate::apps::spawn_wayland_command(&format!("xdg-open '{quoted}'"), &self.wayland_socket_name);
+                crate::apps::spawn_wayland_command(
+                    &format!("xdg-open '{quoted}'"),
+                    &self.wayland_socket_name,
+                );
             }
             ShellClickAction::FullscreenFocused => {
-                if let Some(i)=self.windows.iter().rposition(|w|w.is_visible()){let r=self.window_monitor(i);self.windows[i].resize_anchor=None;let on=!self.windows[i].fullscreen;self.set_window_fullscreen(i,on,r);}
+                if let Some(i) = self.windows.iter().rposition(|w| w.is_visible()) {
+                    let r = self.window_monitor(i);
+                    self.windows[i].resize_anchor = None;
+                    let on = !self.windows[i].fullscreen;
+                    self.set_window_fullscreen(i, on, r);
+                }
             }
             ShellClickAction::CloseFocused => {
                 if let Some(idx) = self.windows.iter().rposition(|w| w.is_visible()) {
@@ -2190,7 +2535,10 @@ impl FeatherCompositor {
                     .rev()
                     .find(|w| w.is_visible() && !w.pip_ghost)
                     .is_some_and(|w| {
-                        matches!(w.backend, WindowBackend::Builtin(BuiltinWindowKind::ShortcutsGuide))
+                        matches!(
+                            w.backend,
+                            WindowBackend::Builtin(BuiltinWindowKind::ShortcutsGuide)
+                        )
                     });
                 if top_is_guide {
                     self.close_top_window();
@@ -2202,7 +2550,8 @@ impl FeatherCompositor {
                 use crate::first_run::Action as FA;
                 match action {
                     FA::Next => {
-                        self.first_run.step = (self.first_run.step + 1).min(crate::first_run::STEP_COUNT - 1);
+                        self.first_run.step =
+                            (self.first_run.step + 1).min(crate::first_run::STEP_COUNT - 1);
                         self.mark_builtin_windows_dirty();
                         self.needs_redraw = true;
                     }
@@ -2220,7 +2569,11 @@ impl FeatherCompositor {
                         self.first_run_completed = true;
                         self.first_run.step = 0;
                         self.save_settings();
-                        if let Some(pos) = self.windows.iter().position(|w| w.app_id == "builtin.welcome") {
+                        if let Some(pos) = self
+                            .windows
+                            .iter()
+                            .position(|w| w.app_id == "builtin.welcome")
+                        {
                             self.windows.remove(pos);
                             self.dock_model_dirty = true;
                             self.refresh_focus();
@@ -2258,12 +2611,18 @@ impl FeatherCompositor {
                         self.apply_system_setting(crate::system_settings::Action::Shortcut(sc));
                     }
                     FA::ToggleLayout(id) => {
-                        if let Some(pos) = self.keyboard_config.layouts.iter().position(|s| *s == id) {
+                        if let Some(pos) =
+                            self.keyboard_config.layouts.iter().position(|s| *s == id)
+                        {
                             if self.keyboard_config.layouts.len() > 1 {
-                                self.apply_system_setting(crate::system_settings::Action::RemoveSource(pos));
+                                self.apply_system_setting(
+                                    crate::system_settings::Action::RemoveSource(pos),
+                                );
                             }
                         } else {
-                            self.apply_system_setting(crate::system_settings::Action::AddSource(id.to_string()));
+                            self.apply_system_setting(crate::system_settings::Action::AddSource(
+                                id.to_string(),
+                            ));
                         }
                     }
                     FA::OpenShortcuts => {
@@ -2296,16 +2655,26 @@ impl FeatherCompositor {
         let dnd = self.shell.dnd_active();
         let night = self.night.active();
         self.night_tick();
-        if self.night.active() != night { self.mark_settings_dirty(); }
+        if self.night.active() != night {
+            self.mark_settings_dirty();
+        }
         let ticked = self.shell.tick();
-        if self.screencast_tick() { self.needs_redraw = true; }
+        if self.screencast_tick() {
+            self.needs_redraw = true;
+        }
         // A scheduled «Не беспокоить» started or ended: the Settings switch follows
-        if self.shell.dnd_active() != dnd { self.mark_settings_dirty(); }
-        if self.lock.clock_stale() { self.needs_redraw = true; }
+        if self.shell.dnd_active() != dnd {
+            self.mark_settings_dirty();
+        }
+        if self.lock.clock_stale() {
+            self.needs_redraw = true;
+        }
         self.flush_notification_events();
         if ticked {
             self.needs_redraw = true;
-            if self.system_settings.page==crate::system_settings::Page::DateTime{self.mark_settings_dirty();}
+            if self.system_settings.page == crate::system_settings::Page::DateTime {
+                self.mark_settings_dirty();
+            }
         }
         self.prune_dead_windows();
         crate::apps::trim_session_logs();
@@ -2340,7 +2709,9 @@ impl FeatherCompositor {
     /// seconds (a toast, an open menu) or its wall-clock time passed while the monotonic
     /// timer stood still (suspend). One comparison per dispatch, no syscall beyond vDSO.
     fn refresh_housekeeping(&mut self) {
-        let Some(due) = self.housekeeping_wall_due else { return };
+        let Some(due) = self.housekeeping_wall_due else {
+            return;
+        };
         if self.needs_second_tick() || SystemTime::now() >= due {
             arm_housekeeping(self, Duration::ZERO);
         }
@@ -2361,9 +2732,20 @@ impl FeatherCompositor {
     }
 
     fn on_resized(&mut self, size: Size<i32, Physical>, host_scale: f64) {
+        if let Some(connectors) = &mut self.virtual_displays {
+            if let Some(mode) = connectors.first_mut().and_then(|c| c.mode.as_mut()) {
+                mode.width = size.w.max(640);
+                mode.height = size.h.max(480);
+            }
+            self.sync_virtual_displays();
+            return;
+        }
         self.phys_w = size.w.max(640);
         self.phys_h = size.h.max(480);
-        if let Some(m)=self.monitors.iter_mut().find(|m|m.info.primary){m.info.mode.width=self.phys_w;m.info.mode.height=self.phys_h;}
+        if let Some(m) = self.monitors.iter_mut().find(|m| m.info.primary) {
+            m.info.mode.width = self.phys_w;
+            m.info.mode.height = self.phys_h;
+        }
         self.damage_tracker = OutputDamageTracker::new(size, 1.0, Transform::Flipped180);
 
         let scale = self
@@ -2397,7 +2779,7 @@ impl FeatherCompositor {
                 win.y = ((sh - win.total_height()) / 2 - 20 + offset).max(TOP_BAR_HEIGHT + 8);
             } else {
                 win.x = win.x.clamp(-(win.width - 80), sw - 80);
-                win.y = win.y.clamp(TOP_BAR_HEIGHT, sh - 40);
+                win.y = win.y.clamp(TOP_BAR_HEIGHT, (sh - 40).max(TOP_BAR_HEIGHT));
             }
         }
     }
@@ -2416,7 +2798,8 @@ impl FeatherCompositor {
     }
 
     fn larvis_host_input<B: smithay::backend::input::InputBackend>(
-        &mut self, input: smithay::backend::input::InputEvent<B>,
+        &mut self,
+        input: smithay::backend::input::InputEvent<B>,
     ) {
         use smithay::backend::input::{InputEvent, KeyState, KeyboardKeyEvent};
         if let InputEvent::Keyboard { event } = &input {
@@ -2432,9 +2815,15 @@ impl FeatherCompositor {
                 self.larvis_wait_for_release = !self.larvis_held_keys.is_empty();
                 return;
             }
-            let super_held = [125, 126].iter().any(|key| self.larvis_held_keys.contains(key));
-            let shift_held = [42, 54].iter().any(|key| self.larvis_held_keys.contains(key));
-            let extra_held = [29, 97, 56, 100].iter().any(|key| self.larvis_held_keys.contains(key));
+            let super_held = [125, 126]
+                .iter()
+                .any(|key| self.larvis_held_keys.contains(key));
+            let shift_held = [42, 54]
+                .iter()
+                .any(|key| self.larvis_held_keys.contains(key));
+            let extra_held = [29, 97, 56, 100]
+                .iter()
+                .any(|key| self.larvis_held_keys.contains(key));
             if pressed && changed && key == 22 && super_held && shift_held && !extra_held {
                 self.set_larvis_manual_input(!self.larvis_manual_input);
                 self.larvis_wait_for_release = true;
@@ -2448,10 +2837,13 @@ impl FeatherCompositor {
 
     pub fn handle_winit_event(&mut self, event: WinitEvent) {
         match event {
-            WinitEvent::Resized { size, scale_factor } => {self.on_resized(size, scale_factor);self.lock_resized();},
+            WinitEvent::Resized { size, scale_factor } => {
+                self.on_resized(size, scale_factor);
+                self.lock_resized();
+            }
             WinitEvent::Input(event) if self.larvis_desktop => self.larvis_host_input(event),
             WinitEvent::Input(event) if !self.debug_input_only => self.handle_input(event),
-            WinitEvent::Input(_) => {},
+            WinitEvent::Input(_) => {}
             // Rendering is driven by our own damage; the host's redraw event only tells us
             // that the previous frame was presented and the next one may go out
             WinitEvent::Redraw => self.on_host_frame(),
@@ -2464,7 +2856,10 @@ impl FeatherCompositor {
                 self.larvis_wait_for_release = false;
             }
             WinitEvent::Focus(false) if !self.debug_input_only => self.release_all_input(),
-            WinitEvent::Focus(true) if !self.debug_input_only => { self.pointer_capture_suspended = false; self.pointer_focus_dirty = true; },
+            WinitEvent::Focus(true) if !self.debug_input_only => {
+                self.pointer_capture_suspended = false;
+                self.pointer_focus_dirty = true;
+            }
             WinitEvent::Focus(_) => {}
         }
     }
@@ -2591,9 +2986,11 @@ fn arm_housekeeping(state: &mut FeatherCompositor, after: Duration) {
         state.loop_handle.remove(token);
     }
     state.housekeeping_wall_due = None;
-    match state.loop_handle.insert_source(Timer::from_duration(after), |_, _, state| {
-        TimeoutAction::ToDuration(state.housekeeping_tick())
-    }) {
+    match state
+        .loop_handle
+        .insert_source(Timer::from_duration(after), |_, _, state| {
+            TimeoutAction::ToDuration(state.housekeeping_tick())
+        }) {
         Ok(token) => state.housekeeping_timer = Some(token),
         Err(e) => tracing::error!("Таймер обслуживания не запущен: {e}"),
     }
@@ -2639,7 +3036,10 @@ impl SlowSteps {
             return;
         }
         let now = Instant::now();
-        if self.reported.is_some_and(|at| now.duration_since(at) < Self::QUIET) {
+        if self
+            .reported
+            .is_some_and(|at| now.duration_since(at) < Self::QUIET)
+        {
             self.skipped += 1;
             return;
         }
@@ -2655,11 +3055,22 @@ impl SlowSteps {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     tune_malloc();
-    let args_os:Vec<_>=std::env::args_os().collect();
-    if args_os.get(1).is_some_and(|a|a=="--file-portal"){return file_portal::run();}
-    if args_os.get(1).is_some_and(|a|a=="--open-terminal"){return system_preferences::launch_terminal(std::path::Path::new(args_os.get(2).ok_or("missing directory")?));}
-    let args:Vec<_>=args_os.iter().map(|a|a.to_string_lossy().into_owned()).collect();
-    if args.get(1).is_some_and(|a|a=="--decode-wallpaper"){return wallpaper::helper(&args);}
+    let args_os: Vec<_> = std::env::args_os().collect();
+    if args_os.get(1).is_some_and(|a| a == "--file-portal") {
+        return file_portal::run();
+    }
+    if args_os.get(1).is_some_and(|a| a == "--open-terminal") {
+        return system_preferences::launch_terminal(std::path::Path::new(
+            args_os.get(2).ok_or("missing directory")?,
+        ));
+    }
+    let args: Vec<_> = args_os
+        .iter()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
+    if args.get(1).is_some_and(|a| a == "--decode-wallpaper") {
+        return wallpaper::helper(&args);
+    }
     if let Ok(env_filter) = tracing_subscriber::EnvFilter::try_from_default_env() {
         tracing_subscriber::fmt().with_env_filter(env_filter).init();
     } else {
@@ -2674,7 +3085,8 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
     let display: Display<FeatherCompositor> = Display::new()?;
     let dh = display.handle();
 
-    let _idle_inhibit = smithay::wayland::idle_inhibit::IdleInhibitManagerState::new::<FeatherCompositor>(&dh);
+    let _idle_inhibit =
+        smithay::wayland::idle_inhibit::IdleInhibitManagerState::new::<FeatherCompositor>(&dh);
     let compositor_state = CompositorState::new::<FeatherCompositor>(&dh);
     let xdg_shell_state = XdgShellState::new::<FeatherCompositor>(&dh);
     let xdg_decoration_state = XdgDecorationState::new::<FeatherCompositor>(&dh);
@@ -2684,10 +3096,18 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
         smithay::reexports::wayland_protocols_misc::server_decoration::server::org_kde_kwin_server_decoration_manager::Mode::Server,
     );
     let xdg_activation_state = XdgActivationState::new::<FeatherCompositor>(&dh);
-    let xdg_foreign_state = smithay::wayland::xdg_foreign::XdgForeignState::new::<FeatherCompositor>(&dh);
-    let xdg_dialog_state = smithay::wayland::shell::xdg::dialog::XdgDialogState::new::<FeatherCompositor>(&dh);
+    let xdg_foreign_state =
+        smithay::wayland::xdg_foreign::XdgForeignState::new::<FeatherCompositor>(&dh);
+    let xdg_dialog_state =
+        smithay::wayland::shell::xdg::dialog::XdgDialogState::new::<FeatherCompositor>(&dh);
     // RGBA byte order (tiny-skia, Feather's own clients) uploads without a channel swap
-    let shm_state = ShmState::new::<FeatherCompositor>(&dh, vec![smithay::reexports::wayland_server::protocol::wl_shm::Format::Abgr8888, smithay::reexports::wayland_server::protocol::wl_shm::Format::Xbgr8888]);
+    let shm_state = ShmState::new::<FeatherCompositor>(
+        &dh,
+        vec![
+            smithay::reexports::wayland_server::protocol::wl_shm::Format::Abgr8888,
+            smithay::reexports::wayland_server::protocol::wl_shm::Format::Xbgr8888,
+        ],
+    );
     let mut seat_state = SeatState::new();
     let mut seat = seat_state.new_wl_seat(&dh, "feather-seat");
     let data_device_state = DataDeviceState::new::<FeatherCompositor>(&dh);
@@ -2695,45 +3115,70 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
     let session_locked = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let locked_ext = session_locked.clone();
     let locked_wlr = session_locked.clone();
-    let ext_data_control_state = smithay::wayland::selection::ext_data_control::DataControlState::new::<FeatherCompositor, _>(
-        &dh,
-        Some(&primary_selection_state),
-        move |_| !locked_ext.load(std::sync::atomic::Ordering::Acquire),
-    );
-    let wlr_data_control_state = smithay::wayland::selection::wlr_data_control::DataControlState::new::<FeatherCompositor, _>(
-        &dh,
-        Some(&primary_selection_state),
-        move |_| !locked_wlr.load(std::sync::atomic::Ordering::Acquire),
-    );
-    let layer_shell_state = smithay::wayland::shell::wlr_layer::WlrLayerShellState::new::<FeatherCompositor>(&dh);
-    let foreign_list_state = smithay::wayland::foreign_toplevel_list::ForeignToplevelListState::new::<FeatherCompositor>(&dh);
+    let ext_data_control_state =
+        smithay::wayland::selection::ext_data_control::DataControlState::new::<FeatherCompositor, _>(
+            &dh,
+            Some(&primary_selection_state),
+            move |_| !locked_ext.load(std::sync::atomic::Ordering::Acquire),
+        );
+    let wlr_data_control_state =
+        smithay::wayland::selection::wlr_data_control::DataControlState::new::<FeatherCompositor, _>(
+            &dh,
+            Some(&primary_selection_state),
+            move |_| !locked_wlr.load(std::sync::atomic::Ordering::Acquire),
+        );
+    let layer_shell_state =
+        smithay::wayland::shell::wlr_layer::WlrLayerShellState::new::<FeatherCompositor>(&dh);
+    let foreign_list_state = smithay::wayland::foreign_toplevel_list::ForeignToplevelListState::new::<
+        FeatherCompositor,
+    >(&dh);
     dh.create_global::<FeatherCompositor, smithay::reexports::wayland_protocols_wlr::foreign_toplevel::v1::server::zwlr_foreign_toplevel_manager_v1::ZwlrForeignToplevelManagerV1, _>(3, ());
     // Input methods (fcitx5, ibus): text-input for programs, input-method and a virtual keyboard
     // for the engine. Idle globals until such a client binds.
     smithay::wayland::text_input::TextInputManagerState::new::<FeatherCompositor>(&dh);
-    smithay::wayland::input_method::InputMethodManagerState::new::<FeatherCompositor, _>(&dh, |_| true);
-    smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState::new::<FeatherCompositor, _>(&dh, |_| true);
+    smithay::wayland::input_method::InputMethodManagerState::new::<FeatherCompositor, _>(
+        &dh,
+        |_| true,
+    );
+    smithay::wayland::virtual_keyboard::VirtualKeyboardManagerState::new::<FeatherCompositor, _>(
+        &dh,
+        |_| true,
+    );
     let output_manager_state = OutputManagerState::new_with_xdg_output::<FeatherCompositor>(&dh);
     let viewporter_state = ViewporterState::new::<FeatherCompositor>(&dh);
-    let presentation_state = smithay::wayland::presentation::PresentationState::new::<FeatherCompositor>(&dh, libc::CLOCK_MONOTONIC as u32);
+    let presentation_state = smithay::wayland::presentation::PresentationState::new::<
+        FeatherCompositor,
+    >(&dh, libc::CLOCK_MONOTONIC as u32);
     let fractional_scale_state = FractionalScaleManagerState::new::<FeatherCompositor>(&dh);
     let cursor_shape_state = CursorShapeManagerState::new::<FeatherCompositor>(&dh);
-    let relative_pointer_state = smithay::wayland::relative_pointer::RelativePointerManagerState::new::<FeatherCompositor>(&dh);
-    let pointer_constraints_state = smithay::wayland::pointer_constraints::PointerConstraintsState::new::<FeatherCompositor>(&dh);
+    let relative_pointer_state =
+        smithay::wayland::relative_pointer::RelativePointerManagerState::new::<FeatherCompositor>(
+            &dh,
+        );
+    let pointer_constraints_state =
+        smithay::wayland::pointer_constraints::PointerConstraintsState::new::<FeatherCompositor>(
+            &dh,
+        );
 
     let args: Vec<String> = std::env::args().collect();
     let larvis_desktop = args.iter().any(|a| a == "--larvis-desktop");
     let is_windowed = larvis_desktop || args.iter().any(|a| a == "--windowed");
+    let virtual_displays = args.iter().any(|a| a == "--windowed")
+        && args.iter().any(|a| a == "--virtual-displays")
+        && !larvis_desktop;
     let is_standalone = args.iter().any(|a| a == "--standalone");
 
     // Directly on the GPU when started from a TTY / display manager without a host compositor
-    let nested = std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
-    let use_drm = !larvis_desktop && (args.iter().any(|a| a == "--drm") || (!nested && !is_windowed));
+    let nested =
+        std::env::var_os("WAYLAND_DISPLAY").is_some() || std::env::var_os("DISPLAY").is_some();
+    let use_drm =
+        !larvis_desktop && (args.iter().any(|a| a == "--drm") || (!nested && !is_windowed));
     if larvis_desktop {
         if std::env::var_os("WAYLAND_DISPLAY").is_none() {
             return Err("Larvis desktop requires a Wayland host".into());
         }
-        let profile = std::env::var_os("FEATHER_LARVIS_PROFILE").ok_or("missing Larvis profile path")?;
+        let profile =
+            std::env::var_os("FEATHER_LARVIS_PROFILE").ok_or("missing Larvis profile path")?;
         crate::apps::prepare_larvis_profiles(std::path::Path::new(&profile))?;
     }
 
@@ -2747,27 +3192,43 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
     let mut winit_loop = None;
     let mut drm_info = None;
     let mut backend = if use_drm {
-        let d = crate::drm_backend::init(&event_loop.handle(),saved.display.as_ref())?;
-        drm_info = Some((d.size, d.refresh, d.physical_mm, d.connector_name.clone(), d.render_node));
+        let d = crate::drm_backend::init(
+            &event_loop.handle(),
+            saved.display.as_ref(),
+            &saved.output_preferences,
+        )?;
+        drm_info = Some((
+            d.size,
+            d.refresh,
+            d.physical_mm,
+            d.connector_name.clone(),
+            d.render_node,
+        ));
         crate::backend::Backend::Drm(Box::new(d))
     } else {
         let window_attrs = if larvis_desktop {
             use smithay::reexports::winit::platform::wayland::WindowAttributesExtWayland;
             smithay::reexports::winit::window::Window::default_attributes()
                 .with_name(LARVIS_DESKTOP_ID, LARVIS_DESKTOP_ID)
-                .with_inner_size(smithay::reexports::winit::dpi::LogicalSize::new(1440.0, 900.0))
+                .with_inner_size(smithay::reexports::winit::dpi::LogicalSize::new(
+                    1440.0, 900.0,
+                ))
                 .with_title("Рабочий стол Ларвиса")
                 .with_decorations(false)
         } else if is_windowed {
             smithay::reexports::winit::window::Window::default_attributes()
-                .with_inner_size(smithay::reexports::winit::dpi::LogicalSize::new(1440.0, 900.0))
+                .with_inner_size(smithay::reexports::winit::dpi::LogicalSize::new(
+                    1440.0, 900.0,
+                ))
                 .with_title("Пёрышко DE (Windowed)")
                 .with_visible(true)
         } else {
             smithay::reexports::winit::window::Window::default_attributes()
                 .with_title("Пёрышко DE")
                 .with_decorations(false)
-                .with_fullscreen(Some(smithay::reexports::winit::window::Fullscreen::Borderless(None)))
+                .with_fullscreen(Some(
+                    smithay::reexports::winit::window::Fullscreen::Borderless(None),
+                ))
                 .with_visible(true)
         };
         let (b, l) = winit::init_from_attributes::<GlesRenderer>(window_attrs)?;
@@ -2785,7 +3246,12 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
     let rounded_program = crate::rounded::compile(backend.renderer());
     let glass_enabled = !larvis_desktop
         && std::env::var("FEATHER_GLASS")
-            .map(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false"))
+            .map(|v| {
+                !matches!(
+                    v.trim().to_ascii_lowercase().as_str(),
+                    "0" | "off" | "false"
+                )
+            })
             .unwrap_or(true);
     let glass = glass_enabled
         .then(|| crate::glass::GlassState::compile(backend.renderer()))
@@ -2793,10 +3259,15 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
     crate::glass::set_live_glass_enabled(glass.is_some());
     let dmabuf_state = DmabufState::new();
     let node_hint = drm_info.as_ref().and_then(|i| i.4);
-    let (dmabuf_state, dmabuf_global) = setup_dmabuf(dmabuf_state, backend.renderer(), node_hint, &dh);
+    let (dmabuf_state, dmabuf_global) =
+        setup_dmabuf(dmabuf_state, backend.renderer(), node_hint, &dh);
     let drm_syncobj_state = match &backend {
-        crate::backend::Backend::Drm(d) if smithay::wayland::drm_syncobj::supports_syncobj_eventfd(&d.fd) => {
-            Some(smithay::wayland::drm_syncobj::DrmSyncobjState::new::<FeatherCompositor>(&dh, d.fd.clone()))
+        crate::backend::Backend::Drm(d)
+            if smithay::wayland::drm_syncobj::supports_syncobj_eventfd(&d.fd) =>
+        {
+            Some(smithay::wayland::drm_syncobj::DrmSyncobjState::new::<
+                FeatherCompositor,
+            >(&dh, d.fd.clone()))
         }
         _ => None,
     };
@@ -2825,8 +3296,13 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
     let init_scale =
         explicit_scale.unwrap_or_else(|| auto_scale_for_resolution(phys_w, host_scale));
     set_ui_scale(init_scale as f32);
-    let logical_w = ((phys_w as f64) / init_scale).round().max(640.0) as i32;
-    let logical_h = ((phys_h as f64) / init_scale).round().max(480.0) as i32;
+    let (min_w, min_h) = if use_drm || virtual_displays {
+        (1.0, 1.0)
+    } else {
+        (640.0, 480.0)
+    };
+    let logical_w = ((phys_w as f64) / init_scale).round().max(min_w) as i32;
+    let logical_h = ((phys_h as f64) / init_scale).round().max(min_h) as i32;
 
     let (output_name, physical_mm) = match &drm_info {
         Some((_, _, mm, name, _)) if mm.0 > 0 => (name.clone(), *mm),
@@ -2871,29 +3347,38 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
         variant: &keyboard_variants,
         options: Some(saved.keyboard.options()),
     };
-    let keyboard = seat.add_keyboard(xkb_config, saved.keyboard.repeat_delay as i32, saved.keyboard.repeat_rate as i32)?;
+    let keyboard = seat.add_keyboard(
+        xkb_config,
+        saved.keyboard.repeat_delay as i32,
+        saved.keyboard.repeat_rate as i32,
+    )?;
     let pointer = seat.add_pointer();
 
     let handle = event_loop.handle();
 
     // New Wayland clients
-    handle.insert_source(socket, |stream, _, state: &mut FeatherCompositor| {
-        match state
+    handle.insert_source(
+        socket,
+        |stream, _, state: &mut FeatherCompositor| match state
             .display_handle
             .insert_client(stream, Arc::new(ClientState::default()))
         {
             Ok(client) => {
                 if let Ok(credentials) = client.get_credentials(&state.display_handle) {
                     let cs = client.get_data::<ClientState>().unwrap();
-                    cs.pid.store(credentials.pid as u32, std::sync::atomic::Ordering::Relaxed);
-                    if state.xwayland.as_ref().and_then(|x| x.running_pid) == Some(credentials.pid as u32) {
-                        cs.xwayland.store(true, std::sync::atomic::Ordering::Relaxed);
+                    cs.pid
+                        .store(credentials.pid as u32, std::sync::atomic::Ordering::Relaxed);
+                    if state.xwayland.as_ref().and_then(|x| x.running_pid)
+                        == Some(credentials.pid as u32)
+                    {
+                        cs.xwayland
+                            .store(true, std::sync::atomic::Ordering::Relaxed);
                     }
                 }
             }
             Err(err) => tracing::warn!("Не удалось принять клиента: {err}"),
-        }
-    })?;
+        },
+    )?;
 
     // Client requests are dispatched as soon as they arrive, not once per frame
     handle.insert_source(
@@ -2905,27 +3390,35 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
             if let Err(err) = res {
                 tracing::warn!("Ошибка обработки клиентов: {err}");
             }
-            state.slow_steps.note(started.elapsed(), format_args!("запросы клиентов"));
+            state
+                .slow_steps
+                .note(started.elapsed(), format_args!("запросы клиентов"));
             Ok(PostAction::Continue)
         },
     )?;
 
     if let Some(winit_loop) = winit_loop {
-        handle.insert_source(winit_loop, |event, _, state| state.handle_winit_event(event))?;
+        handle.insert_source(winit_loop, |event, _, state| {
+            state.handle_winit_event(event)
+        })?;
     }
 
     let (screenshot_tx, screenshot_rx) = crate::screenshot::channel_source();
-    event_loop.handle().insert_source(screenshot_rx, |event, _, state| {
-        if let smithay::reexports::calloop::channel::Event::Msg(finished) = event {
-            state.install_screenshot(finished);
-        }
-    })?;
+    event_loop
+        .handle()
+        .insert_source(screenshot_rx, |event, _, state| {
+            if let smithay::reexports::calloop::channel::Event::Msg(finished) = event {
+                state.install_screenshot(finished);
+            }
+        })?;
     let (screencast_tx, screencast_rx) = crate::screencast::channel_source();
-    event_loop.handle().insert_source(screencast_rx, |event, _, state| {
-        if let smithay::reexports::calloop::channel::Event::Msg(finished) = event {
-            state.install_recording(finished);
-        }
-    })?;
+    event_loop
+        .handle()
+        .insert_source(screencast_rx, |event, _, state| {
+            if let smithay::reexports::calloop::channel::Event::Msg(finished) = event {
+                state.install_recording(finished);
+            }
+        })?;
 
     // Only used by the nested backend; DRM has its own damage tracking per output
     let damage_tracker = OutputDamageTracker::new(initial_size, 1.0, Transform::Flipped180);
@@ -2933,10 +3426,15 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
     crate::gtk_shell::create_global(&dh);
     smithay::wayland::xdg_system_bell::XdgSystemBellState::new::<FeatherCompositor>(&dh);
     let appmenus = crate::appmenu::AppMenus::new(
-        &dh, &handle, is_standalone || use_drm || std::env::var_os("FEATHER_APPMENU_REGISTRAR").is_some(),
+        &dh,
+        &handle,
+        is_standalone || use_drm || std::env::var_os("FEATHER_APPMENU_REGISTRAR").is_some(),
     )?;
-    let pending_autostart = args.iter().position(|a| a == "--autostart")
-        .and_then(|pos| args.get(pos + 1)).cloned();
+    let pending_autostart = args
+        .iter()
+        .position(|a| a == "--autostart")
+        .and_then(|pos| args.get(pos + 1))
+        .cloned();
 
     let mut state = FeatherCompositor {
         debug_input_only: larvis_desktop || std::env::var_os("FEATHER_DEBUG_INPUT_ONLY").is_some(),
@@ -3050,8 +3548,12 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
         seat,
         keyboard,
         pointer,
-        monitors: vec![crate::monitors::Monitor{info:crate::monitors::Info{name:output.name(),rect:crate::monitors::Rect{x:0,y:0,w:logical_w,h:logical_h},mode:crate::system_settings::Mode{width:phys_w,height:phys_h,refresh:refresh_mhz},primary:true},output:output.clone(),global:_output_global}],
+        monitors: vec![crate::monitors::Monitor{info:crate::monitors::Info{name:output.name(),rect:crate::monitors::Rect{x:0,y:0,w:logical_w,h:logical_h},mode:crate::system_settings::Mode{width:phys_w,height:phys_h,refresh:refresh_mhz},primary:true,rotation:crate::monitors::Rotation::Normal},output:output.clone(),global:_output_global}],
         monitor_preferences: saved.monitor_layout.clone(),
+        output_preferences: saved.output_preferences.clone(),
+        output_change: None,
+        virtual_displays: (virtual_displays && !use_drm)
+            .then(|| crate::monitors::virtual_connectors(phys_w, phys_h, refresh_mhz)),
         monitor_layout_loaded: false,
         preview_monitor: None,
         output,
@@ -3139,30 +3641,43 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
         notes_buffer: "Привет из Пёрышко DE!\nНажмите Alt + Shift для переключения языка (RU / EN).\nНажмите Super + Space для вызова Spotlight.\nНажмите Super + = для переключения HiDPI Retina масштаба!".to_string(),
     };
 
-    state.preferences=Some(crate::settings::Worker::new(&state.loop_handle)?);
+    state.preferences = Some(crate::settings::Worker::new(&state.loop_handle)?);
     if !state.larvis_desktop && !state.window_memory.space_modes.is_empty() {
         let modes = state.window_memory.space_modes.clone();
         if let Some(max_s) = modes.iter().map(|&(s, _)| s).max() {
-            state.spaces.count = state.spaces.count.max((max_s + 1).min(crate::spaces::MAX_SPACES));
+            state.spaces.count = state
+                .spaces
+                .count
+                .max((max_s + 1).min(crate::spaces::MAX_SPACES));
         }
         state.space_layouts.load_modes(&modes);
         state.space_layout_sync();
     }
-    state.wallpaper_picker=Some(crate::wallpaper::Picker::new(&state.loop_handle,state.wayland_socket_name.clone())?);
-    state.shell.wallpaper_image=saved.wallpaper_image.clone();
-    state.shell.wallpaper_prefs=saved.wallpaper_prefs;
+    state.wallpaper_picker = Some(crate::wallpaper::Picker::new(
+        &state.loop_handle,
+        state.wayland_socket_name.clone(),
+    )?);
+    state.shell.wallpaper_image = saved.wallpaper_image.clone();
+    state.shell.wallpaper_prefs = saved.wallpaper_prefs;
     state.start_wallpaper_cycle();
-    state.system_worker=Some(crate::system_preferences::Worker::new(&state.loop_handle,saved.default_browser.clone(),saved.default_terminal.clone(),saved.default_file_manager.clone())?);
+    state.system_worker = Some(crate::system_preferences::Worker::new(
+        &state.loop_handle,
+        saved.default_browser.clone(),
+        saved.default_terminal.clone(),
+        saved.default_file_manager.clone(),
+    )?);
     state.refresh_input_source(0);
     state.sync_typing_sound();
     crate::animation::set_speed(saved.animation_speed);
     crate::tray_icon::set_colored(saved.tray_colored_icons);
-    state.animations.set_enabled(saved.animations,&state.windows,&state.shell);
-    if let crate::backend::Backend::Drm(d)=&state.backend {
-        let specs=d.specs();
-        // Apply saved primary selection on startup before normalizing the layout.
-        if let Some(m)=state.monitors.first_mut(){m.info.primary=!saved.monitor_layout.iter().any(|p|p.primary&&p.name!=m.info.name);}
+    state
+        .animations
+        .set_enabled(saved.animations, &state.windows, &state.shell);
+    if let crate::backend::Backend::Drm(d) = &state.backend {
+        let specs = d.specs();
         state.sync_monitors(specs);
+    } else if state.virtual_displays.is_some() {
+        state.sync_virtual_displays();
     }
     state.refresh_display_choices();
 
@@ -3184,17 +3699,25 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
     if is_standalone && !state.backend.is_drm() {
         crate::labwc::apply(state.pointer_config.clone(), state.scale_factor);
     }
-    state.controls=Some(crate::controls::Controls::new(&state.loop_handle)?);
-    if !state.sound_preferences.auto_headphones { if let Some(c)=&state.controls { let _=c.send(crate::controls::Control::AutoHeadphones(false)); } }
-    state.mpris=crate::mpris::Mpris::new(&state.loop_handle).map_err(|e| tracing::warn!("MPRIS: {e}")).ok();
-    state.sounds=Some(crate::sounds::Sounds::new(&state.loop_handle)?);
+    state.controls = Some(crate::controls::Controls::new(&state.loop_handle)?);
+    if !state.sound_preferences.auto_headphones {
+        if let Some(c) = &state.controls {
+            let _ = c.send(crate::controls::Control::AutoHeadphones(false));
+        }
+    }
+    state.mpris = crate::mpris::Mpris::new(&state.loop_handle)
+        .map_err(|e| tracing::warn!("MPRIS: {e}"))
+        .ok();
+    state.sounds = Some(crate::sounds::Sounds::new(&state.loop_handle)?);
     if is_standalone || use_drm || std::env::var_os("FEATHER_DEBUG_TRAY").is_some() {
-        state.tray=Some(crate::tray::Tray::new(&state.loop_handle)?);
+        state.tray = Some(crate::tray::Tray::new(&state.loop_handle)?);
     }
     // X11 programs: our own display, satellite only once an X client connects.
     // FEATHER_XWAYLAND=0 turns it off; =1 enables it in a nested run.
     let xwayland = std::env::var("FEATHER_XWAYLAND").ok();
-    if xwayland.as_deref() != Some("0") && (is_standalone || use_drm || xwayland.as_deref() == Some("1")) {
+    if xwayland.as_deref() != Some("0")
+        && (is_standalone || use_drm || xwayland.as_deref() == Some("1"))
+    {
         state.start_xwayland(is_standalone || use_drm);
     }
     // Real hardware: only our own session (a nested run must not dim the host's monitor)
@@ -3204,7 +3727,9 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
     }
     // Nested runs share the host's session bus: they never serve its notifications.
     if is_standalone || use_drm || std::env::var_os("FEATHER_DEBUG_NOTIFY").is_some() {
-        state.notifications=Some(crate::notifications::Notifications::new(&state.loop_handle)?);
+        state.notifications = Some(crate::notifications::Notifications::new(
+            &state.loop_handle,
+        )?);
     }
     // Desktop API: a nested run serves it only while the name is free; FEATHER_API=0 turns it off
     if std::env::var("FEATHER_API").as_deref() != Ok("0") {
@@ -3215,7 +3740,8 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
 
     // Start Polkit Authentication Agent (for MouseVPN / pkexec password prompts) and D-Bus env
     if larvis_desktop {
-        let ready = std::env::var_os("FEATHER_LARVIS_READY").ok_or("missing Larvis readiness path")?;
+        let ready =
+            std::env::var_os("FEATHER_LARVIS_READY").ok_or("missing Larvis readiness path")?;
         let bus = std::env::var("DBUS_SESSION_BUS_ADDRESS")?;
         std::fs::write(ready, format!("{bus}\n{socket_name}\n"))?;
     } else {
@@ -3246,10 +3772,19 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
         crate::apps::spawn_polkit_fallback(&socket_name);
     }
 
-    state.dock_pins = saved.dock.clone().unwrap_or_else(|| state.app_registry.default_pins());
+    state.dock_pins = saved
+        .dock
+        .clone()
+        .unwrap_or_else(|| state.app_registry.default_pins());
     // Keep insertion indices identical to the visible pinned order for legacy configs.
-    if !state.dock_pins.iter().any(|id| id == crate::apps::AppRegistry::PERMANENT) {
-        state.dock_pins.insert(0, crate::apps::AppRegistry::PERMANENT.into());
+    if !state
+        .dock_pins
+        .iter()
+        .any(|id| id == crate::apps::AppRegistry::PERMANENT)
+    {
+        state
+            .dock_pins
+            .insert(0, crate::apps::AppRegistry::PERMANENT.into());
     }
 
     state.pointer_managed = state.backend.is_drm() || crate::labwc::host_pid().is_some();
@@ -3271,194 +3806,312 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var_os("FEATHER_DEBUG_ANIMATIONS").is_some() {
         // Deterministic lifecycle exercise in our own compositor; no synthetic host input.
         for step in 0..8u64 {
-            state.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(1000 + step * 1000)), move |_, _, state| {
-                match step {
-                    0 | 1 => {
-                        if let Some(win) = state.windows.iter().rev().find(|w| w.mapped) {
-                            let target = match state.app_key(win) {
-                                AppKey::App(i) => DockTarget::App(i),
-                                AppKey::Window(id) => DockTarget::Window(id),
-                            };
-                            state.execute_shell_action(ShellClickAction::DockPress(target));
+            state.loop_handle.insert_source(
+                Timer::from_duration(Duration::from_millis(1000 + step * 1000)),
+                move |_, _, state| {
+                    match step {
+                        0 | 1 => {
+                            if let Some(win) = state.windows.iter().rev().find(|w| w.mapped) {
+                                let target = match state.app_key(win) {
+                                    AppKey::App(i) => DockTarget::App(i),
+                                    AppKey::Window(id) => DockTarget::Window(id),
+                                };
+                                state.execute_shell_action(ShellClickAction::DockPress(target));
+                            }
                         }
+                        2 => {
+                            state.shell.open_menu = Some(crate::shell::TopMenu::App);
+                            state.shell.overlay_dirty = true;
+                        }
+                        3 => {
+                            state.shell.close_menus();
+                            state.shell.control_center_open = true;
+                            state.shell.overlay_dirty = true;
+                        }
+                        4 => {
+                            state.shell.close_menus();
+                            state.shell.spotlight_open = true;
+                            state.shell.overlay_dirty = true;
+                        }
+                        5 => {
+                            state.shell.close_menus();
+                            state.toggle_launchpad();
+                        }
+                        6 => state.toggle_launchpad(),
+                        _ => {}
                     }
-                    2 => { state.shell.open_menu = Some(crate::shell::TopMenu::App); state.shell.overlay_dirty = true; }
-                    3 => { state.shell.close_menus(); state.shell.control_center_open = true; state.shell.overlay_dirty = true; }
-                    4 => { state.shell.close_menus(); state.shell.spotlight_open = true; state.shell.overlay_dirty = true; }
-                    5 => { state.shell.close_menus(); state.toggle_launchpad(); }
-                    6 => state.toggle_launchpad(),
-                    _ => {},
-                }
-                state.needs_redraw = true;
-                TimeoutAction::Drop
-            })?;
+                    state.needs_redraw = true;
+                    TimeoutAction::Drop
+                },
+            )?;
         }
     }
     if std::env::var_os("FEATHER_DEBUG_RASTER_STRESS").is_some() {
         // Own-state stress only: change snapshots while jobs are queued, no host input.
         for step in 0..18u64 {
-            state.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(300 + step * 60)), move |_, _, state| {
-                if step == 17 {
-                    set_appearance(Appearance::Dark);
-                    state.shell.theme = WallpaperTheme::TahoeNight;
-                    state.apply_hidpi_scale(1.5);
-                    state.shell.launchpad = Some(crate::launchpad::Launchpad::new(&state.app_registry, state.shell.screen_w, state.shell.screen_h));
-                } else {
-                    match step % 3 {
-                        0 => { state.shell.theme = state.shell.theme.next(); state.shell.invalidate_all(); state.drop_shelf.mark_dirty(); }
-                        1 => state.apply_hidpi_scale(if step % 2 == 0 { 2.0 } else { 1.25 }),
-                        _ => {
-                            if state.shell.launchpad.is_some() { state.toggle_launchpad(); }
-                            state.toggle_launchpad();
-                            if let Some(lp) = state.shell.launchpad.as_mut() {
-                                lp.set_query(&state.app_registry, if step % 2 == 0 { "term".into() } else { String::new() });
-                                lp.set_page(1);
+            state.loop_handle.insert_source(
+                Timer::from_duration(Duration::from_millis(300 + step * 60)),
+                move |_, _, state| {
+                    if step == 17 {
+                        set_appearance(Appearance::Dark);
+                        state.shell.theme = WallpaperTheme::TahoeNight;
+                        state.apply_hidpi_scale(1.5);
+                        state.shell.launchpad = Some(crate::launchpad::Launchpad::new(
+                            &state.app_registry,
+                            state.shell.screen_w,
+                            state.shell.screen_h,
+                        ));
+                    } else {
+                        match step % 3 {
+                            0 => {
+                                state.shell.theme = state.shell.theme.next();
+                                state.shell.invalidate_all();
+                                state.drop_shelf.mark_dirty();
+                            }
+                            1 => state.apply_hidpi_scale(if step % 2 == 0 { 2.0 } else { 1.25 }),
+                            _ => {
+                                if state.shell.launchpad.is_some() {
+                                    state.toggle_launchpad();
+                                }
+                                state.toggle_launchpad();
+                                if let Some(lp) = state.shell.launchpad.as_mut() {
+                                    lp.set_query(
+                                        &state.app_registry,
+                                        if step % 2 == 0 {
+                                            "term".into()
+                                        } else {
+                                            String::new()
+                                        },
+                                    );
+                                    lp.set_page(1);
+                                }
                             }
                         }
                     }
-                }
-                state.needs_redraw = true;
-                TimeoutAction::Drop
-            })?;
+                    state.needs_redraw = true;
+                    TimeoutAction::Drop
+                },
+            )?;
         }
     }
     if let Ok(path) = std::env::var("FEATHER_DEBUG_APPMENU") {
         let activate = std::env::var_os("FEATHER_DEBUG_APPMENU_ACTIVATE").is_some();
-        let delay = std::env::var("FEATHER_DEBUG_APPMENU_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(1500);
-        state.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(delay)), move |_, _, state| {
-            let action = state.shell.debug_client_menu_path(&path, activate, &state.app_registry);
-            if let Some(action) = action { state.execute_shell_action(action); }
-            else { tracing::warn!("Отладочное меню не найдено: {path}"); }
-            state.needs_redraw = true;
-            TimeoutAction::Drop
-        })?;
+        let delay = std::env::var("FEATHER_DEBUG_APPMENU_MS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1500);
+        state.loop_handle.insert_source(
+            Timer::from_duration(Duration::from_millis(delay)),
+            move |_, _, state| {
+                let action =
+                    state
+                        .shell
+                        .debug_client_menu_path(&path, activate, &state.app_registry);
+                if let Some(action) = action {
+                    state.execute_shell_action(action);
+                } else {
+                    tracing::warn!("Отладочное меню не найдено: {path}");
+                }
+                state.needs_redraw = true;
+                TimeoutAction::Drop
+            },
+        )?;
     }
     if std::env::var_os("FEATHER_DEBUG_DESKTOP").is_some() {
-        state.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(1500)), |_, _, state| {
-            let screen = (state.shell.screen_w, state.shell.screen_h);
-            state.shell.desktop.debug_select(screen);
-            state.needs_redraw = true;
-            TimeoutAction::Drop
-        })?;
+        state.loop_handle.insert_source(
+            Timer::from_duration(Duration::from_millis(1500)),
+            |_, _, state| {
+                let screen = (state.shell.screen_w, state.shell.screen_h);
+                state.shell.desktop.debug_select(screen);
+                state.needs_redraw = true;
+                TimeoutAction::Drop
+            },
+        )?;
     }
     debug_checks::install(&mut state)?;
-    if std::env::var_os("FEATHER_DEBUG_DND").is_some() && std::env::var("FEATHER_DEBUG_DND").as_deref() != Ok("resize-all") {
+    if std::env::var_os("FEATHER_DEBUG_DND").is_some()
+        && std::env::var("FEATHER_DEBUG_DND").as_deref() != Ok("resize-all")
+    {
         // Desktop "drag-me.txt" → Files window, then Files' first item → empty desktop.
         // Pointer events go only to our own nested compositor and its test client.
         // FEATHER_DEBUG_DND=move: only drag the desktop icon to another place on the desktop
         let mode = std::env::var("FEATHER_DEBUG_DND").unwrap_or_default();
         let steps: Vec<(u64, &'static str)> = if mode == "resize" {
-            vec![(3000, "edge-press"), (3300, "drag-right"), (3700, "release"), (4500, "report")]
+            vec![
+                (3000, "edge-press"),
+                (3300, "drag-right"),
+                (3700, "release"),
+                (4500, "report"),
+            ]
         } else if mode == "menu" {
             vec![(3000, "menu")]
         } else if mode == "move" {
-            vec![(3000, "desk-press"), (3400, "move-left"), (3800, "release"), (5000, "report")]
+            vec![
+                (3000, "desk-press"),
+                (3400, "move-left"),
+                (3800, "release"),
+                (5000, "report"),
+            ]
         } else {
-            vec![(4000, "desk-press"), (4600, "move-files"), (5200, "release"), (7000, "files-press"), (7600, "move-desk"), (8200, "release"), (9500, "report")]
+            vec![
+                (4000, "desk-press"),
+                (4600, "move-files"),
+                (5200, "release"),
+                (7000, "files-press"),
+                (7600, "move-desk"),
+                (8200, "release"),
+                (9500, "report"),
+            ]
         };
         for (at, step) in steps {
-            state.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(at)), move |_, _, state| {
-                let files_win = state.windows.iter().find(|w| w.app_id == "feather-files" && w.is_visible()).map(|w| (w.x as f64, w.y as f64, w.width as f64, w.height as f64));
-                match step {
-                    "desk-press" => {
-                        let screen = (state.shell.screen_w, state.shell.screen_h);
-                        state.shell.desktop.ensure_layout(screen);
-                        if let Some(i) = state.shell.desktop.debug_index("drag-me.txt") {
-                            let (x, y) = state.shell.desktop.position(i, screen);
-                            state.debug_pointer_motion(x + 48.0, y + 30.0);
-                            state.debug_pointer_button(0x110, true);
+            state.loop_handle.insert_source(
+                Timer::from_duration(Duration::from_millis(at)),
+                move |_, _, state| {
+                    let files_win = state
+                        .windows
+                        .iter()
+                        .find(|w| w.app_id == "feather-files" && w.is_visible())
+                        .map(|w| (w.x as f64, w.y as f64, w.width as f64, w.height as f64));
+                    match step {
+                        "desk-press" => {
+                            let screen = (state.shell.screen_w, state.shell.screen_h);
+                            state.shell.desktop.ensure_layout(screen);
+                            if let Some(i) = state.shell.desktop.debug_index("drag-me.txt") {
+                                let (x, y) = state.shell.desktop.position(i, screen);
+                                state.debug_pointer_motion(x + 48.0, y + 30.0);
+                                state.debug_pointer_button(0x110, true);
+                            }
                         }
-                    }
-                    "files-press" => {
-                        if let Some((x, y, _, _)) = files_win {
-                            // First icon of the grid: sidebar 220 + padding, toolbar 52 + 10
-                            state.debug_pointer_motion(x + 220.0 + 8.0 + 55.0, y + 52.0 + 10.0 + 38.0);
-                            state.debug_pointer_button(0x110, true);
+                        "files-press" => {
+                            if let Some((x, y, _, _)) = files_win {
+                                // First icon of the grid: sidebar 220 + padding, toolbar 52 + 10
+                                state.debug_pointer_motion(
+                                    x + 220.0 + 8.0 + 55.0,
+                                    y + 52.0 + 10.0 + 38.0,
+                                );
+                                state.debug_pointer_button(0x110, true);
+                            }
                         }
-                    }
-                    "move-left" => {
-                        let from = (state.pointer_location.x, state.pointer_location.y);
-                        for k in 1..=10 {
-                            state.debug_pointer_motion(from.0 - 20.0 * k as f64, from.1 + 10.0 * k as f64);
+                        "move-left" => {
+                            let from = (state.pointer_location.x, state.pointer_location.y);
+                            for k in 1..=10 {
+                                state.debug_pointer_motion(
+                                    from.0 - 20.0 * k as f64,
+                                    from.1 + 10.0 * k as f64,
+                                );
+                            }
                         }
-                    }
-                    "move-files" | "move-desk" => {
-                        let from = (state.pointer_location.x, state.pointer_location.y);
-                        let to = match (step, files_win) {
-                            ("move-files", Some((x, y, w, h))) => (x + w * 0.6, y + h * 0.6),
-                            // Empty desktop above the Files window
-                            (_, Some((x, y, w, _))) => (x + w * 0.3, (y - 70.0).max(80.0)),
-                            _ => (300.0, 120.0),
-                        };
-                        for k in 1..=12 {
-                            let t = k as f64 / 12.0;
-                            state.debug_pointer_motion(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+                        "move-files" | "move-desk" => {
+                            let from = (state.pointer_location.x, state.pointer_location.y);
+                            let to = match (step, files_win) {
+                                ("move-files", Some((x, y, w, h))) => (x + w * 0.6, y + h * 0.6),
+                                // Empty desktop above the Files window
+                                (_, Some((x, y, w, _))) => (x + w * 0.3, (y - 70.0).max(80.0)),
+                                _ => (300.0, 120.0),
+                            };
+                            for k in 1..=12 {
+                                let t = k as f64 / 12.0;
+                                state.debug_pointer_motion(
+                                    from.0 + (to.0 - from.0) * t,
+                                    from.1 + (to.1 - from.1) * t,
+                                );
+                            }
                         }
-                    }
-                    "release" => state.debug_pointer_button(0x110, false),
-                    "edge-press" => {
-                        if let Some(w) = state.windows.iter().find(|w| w.app_id == "feather-terminal" && w.is_visible()) {
-                            let (x, y) = ((w.x + w.width) as f64 - 2.0, w.y as f64 + w.height as f64 * 0.5);
-                            state.debug_pointer_motion(x, y);
-                            state.debug_pointer_button(0x110, true);
+                        "release" => state.debug_pointer_button(0x110, false),
+                        "edge-press" => {
+                            if let Some(w) = state
+                                .windows
+                                .iter()
+                                .find(|w| w.app_id == "feather-terminal" && w.is_visible())
+                            {
+                                let (x, y) = (
+                                    (w.x + w.width) as f64 - 2.0,
+                                    w.y as f64 + w.height as f64 * 0.5,
+                                );
+                                state.debug_pointer_motion(x, y);
+                                state.debug_pointer_button(0x110, true);
+                            }
                         }
-                    }
-                    "drag-right" => {
-                        let from = (state.pointer_location.x, state.pointer_location.y);
-                        for k in 1..=10 {
-                            state.debug_pointer_motion(from.0 - 15.0 * k as f64, from.1 + 8.0 * k as f64);
+                        "drag-right" => {
+                            let from = (state.pointer_location.x, state.pointer_location.y);
+                            for k in 1..=10 {
+                                state.debug_pointer_motion(
+                                    from.0 - 15.0 * k as f64,
+                                    from.1 + 8.0 * k as f64,
+                                );
+                            }
                         }
-                    }
-                    "menu" => {
-                        let screen = (state.shell.screen_w, state.shell.screen_h);
-                        state.shell.desktop.ensure_layout(screen);
-                        if let Some(i) = state.shell.desktop.debug_index("drag-me.txt") {
-                            let (x, y) = state.shell.desktop.position(i, screen);
-                            state.debug_pointer_motion(x + 48.0, y + 30.0);
-                            state.debug_pointer_button(0x111, true);
-                            state.debug_pointer_button(0x111, false);
+                        "menu" => {
+                            let screen = (state.shell.screen_w, state.shell.screen_h);
+                            state.shell.desktop.ensure_layout(screen);
+                            if let Some(i) = state.shell.desktop.debug_index("drag-me.txt") {
+                                let (x, y) = state.shell.desktop.position(i, screen);
+                                state.debug_pointer_motion(x + 48.0, y + 30.0);
+                                state.debug_pointer_button(0x111, true);
+                                state.debug_pointer_button(0x111, false);
+                            }
                         }
+                        _ => eprintln!("[feather-dnd-test] done"),
                     }
-                    _ => eprintln!("[feather-dnd-test] done"),
-                }
-                TimeoutAction::Drop
-            })?;
+                    TimeoutAction::Drop
+                },
+            )?;
         }
     }
     // Screenshot pipeline test without synthetic input: FEATHER_DEBUG_CAPTURE=screen|window|area
     if let Ok(kind) = std::env::var("FEATHER_DEBUG_CAPTURE") {
-        state.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(2500)), move |_, _, state| {
-            if kind == "select" {
-                // Shows the selection UI with a fixed anchor; the pointer is where the host left it
-                state.start_screenshot_selection();
-                if let Some(sel) = state.screenshot_select.as_mut() { sel.debug_anchor((120.0, 90.0)); }
-                state.screenshot_motion();
-                return TimeoutAction::Drop;
-            }
-            let target = match kind.as_str() {
-                "window" => state.window_target(|_| true),
-                "area" => Some(crate::screenshot::Target::Area { x: 100.0, y: 50.0, w: 300.5, h: 200.0, radius: 0.0 }),
-                _ => None,
-            };
-            state.take_screenshot(target.unwrap_or(crate::screenshot::Target::Screen));
-            TimeoutAction::Drop
-        })?;
+        state.loop_handle.insert_source(
+            Timer::from_duration(Duration::from_millis(2500)),
+            move |_, _, state| {
+                if kind == "select" {
+                    // Shows the selection UI with a fixed anchor; the pointer is where the host left it
+                    state.start_screenshot_selection();
+                    if let Some(sel) = state.screenshot_select.as_mut() {
+                        sel.debug_anchor((120.0, 90.0));
+                    }
+                    state.screenshot_motion();
+                    return TimeoutAction::Drop;
+                }
+                let target = match kind.as_str() {
+                    "window" => state.window_target(|_| true),
+                    "area" => Some(crate::screenshot::Target::Area {
+                        x: 100.0,
+                        y: 50.0,
+                        w: 300.5,
+                        h: 200.0,
+                        radius: 0.0,
+                    }),
+                    _ => None,
+                };
+                state.take_screenshot(target.unwrap_or(crate::screenshot::Target::Screen));
+                TimeoutAction::Drop
+            },
+        )?;
     }
     // Screen video recording pipeline test without synthetic input: FEATHER_DEBUG_RECORD=1,
     // or FEATHER_DEBUG_RECORD=<seconds> for a longer recording
     if let Some(value) = std::env::var_os("FEATHER_DEBUG_RECORD") {
-        let secs = value.to_str().and_then(|v| v.parse::<f64>().ok()).filter(|s| *s > 1.0).unwrap_or(1.4);
+        let secs = value
+            .to_str()
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|s| *s > 1.0)
+            .unwrap_or(1.4);
         // As when the HUD opens before recording
         crate::screencast::warm_up_encoder_probe();
-        state.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(800)), |_, _, state| {
-            state.start_screen_recording(None);
-            TimeoutAction::Drop
-        })?;
+        state.loop_handle.insert_source(
+            Timer::from_duration(Duration::from_millis(800)),
+            |_, _, state| {
+                state.start_screen_recording(None);
+                TimeoutAction::Drop
+            },
+        )?;
         let stop_at = Duration::from_millis(800) + Duration::from_secs_f64(secs);
-        state.loop_handle.insert_source(Timer::from_duration(stop_at), |_, _, state| {
-            state.stop_screen_recording();
-            TimeoutAction::Drop
-        })?;
+        state
+            .loop_handle
+            .insert_source(Timer::from_duration(stop_at), |_, _, state| {
+                state.stop_screen_recording();
+                TimeoutAction::Drop
+            })?;
     }
     if (args.iter().any(|a| a == "--boot-splash")
         || ((is_standalone || use_drm) && std::env::var_os("FEATHER_NO_BOOT_SPLASH").is_none()))
@@ -3471,19 +4124,24 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
     {
         state.open_login_screen();
     }
-    if std::env::var_os("FEATHER_DEBUG_LOCK").is_some() {state.lock_session();}
+    if std::env::var_os("FEATHER_DEBUG_LOCK").is_some() {
+        state.lock_session();
+    }
     // Visual tests: FEATHER_DEBUG_SCREENSHOT=/path.png captures our own output after 2.5 s
     if let Some(path) = std::env::var_os("FEATHER_DEBUG_SCREENSHOT") {
         let path = std::path::PathBuf::from(path);
-        let delay = std::env::var("FEATHER_DEBUG_SCREENSHOT_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(2500);
-        state.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(delay)), move |_, _, state| {
-            state.screenshot_request = Some(path.clone());
-            // Full redraw so the back buffer holds the complete frame
-            state.damage_tracker =
-                OutputDamageTracker::new((state.phys_w, state.phys_h), 1.0, Transform::Flipped180);
-            state.needs_redraw = true;
-            TimeoutAction::Drop
-        })?;
+        let delay = std::env::var("FEATHER_DEBUG_SCREENSHOT_MS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(2500);
+        state.loop_handle.insert_source(
+            Timer::from_duration(Duration::from_millis(delay)),
+            move |_, _, state| {
+                state.screenshot_request = Some(path.clone());
+                state.needs_redraw = true;
+                TimeoutAction::Drop
+            },
+        )?;
     }
     // Development aid for screenshot tests: FEATHER_DEBUG_OPEN=launchpad
     match std::env::var("FEATHER_DEBUG_OPEN").as_deref() {
@@ -3499,22 +4157,42 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
         Ok("cc") => state.shell.control_center_open = true,
         Ok("ring") => {
             // Кольцо открывается, когда появятся окна (--autostart): ждём, пока они нарисуются
-            state.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(
-                std::env::var("FEATHER_DEBUG_RING_MS").ok().and_then(|s| s.parse().ok()).unwrap_or(1500))), |_, _, state| {
-                state.open_ring();
-                TimeoutAction::Drop
-            })?;
-            // Щелчок по выбранному сектору через настоящую обработку мыши: переход виден по D-Bus
-            if let Some(ms) = std::env::var("FEATHER_DEBUG_RING_CLICK_MS").ok().and_then(|s| s.parse().ok()) {
-                state.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(ms)), |_, _, state| {
-                    if let Some((x, y)) = state.shell.ring.as_ref().map(|r| r.slot_center(r.selected)) {
-                        let o = state.primary_monitor().map_or((0, 0), |m| (m.info.rect.x, m.info.rect.y));
-                        state.debug_pointer_motion(f64::from(x) + f64::from(o.0), f64::from(y) + f64::from(o.1));
-                        state.debug_pointer_button(0x110, true);
-                        state.debug_pointer_button(0x110, false);
-                    }
+            state.loop_handle.insert_source(
+                Timer::from_duration(Duration::from_millis(
+                    std::env::var("FEATHER_DEBUG_RING_MS")
+                        .ok()
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(1500),
+                )),
+                |_, _, state| {
+                    state.open_ring();
                     TimeoutAction::Drop
-                })?;
+                },
+            )?;
+            // Щелчок по выбранному сектору через настоящую обработку мыши: переход виден по D-Bus
+            if let Some(ms) = std::env::var("FEATHER_DEBUG_RING_CLICK_MS")
+                .ok()
+                .and_then(|s| s.parse().ok())
+            {
+                state.loop_handle.insert_source(
+                    Timer::from_duration(Duration::from_millis(ms)),
+                    |_, _, state| {
+                        if let Some((x, y)) =
+                            state.shell.ring.as_ref().map(|r| r.slot_center(r.selected))
+                        {
+                            let o = state
+                                .primary_monitor()
+                                .map_or((0, 0), |m| (m.info.rect.x, m.info.rect.y));
+                            state.debug_pointer_motion(
+                                f64::from(x) + f64::from(o.0),
+                                f64::from(y) + f64::from(o.1),
+                            );
+                            state.debug_pointer_button(0x110, true);
+                            state.debug_pointer_button(0x110, false);
+                        }
+                        TimeoutAction::Drop
+                    },
+                )?;
             }
         }
         Ok("center") => state.shell.toggle_center(),
@@ -3525,196 +4203,275 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
             state.dock_model_dirty = true;
             state.refresh_focus();
         }
-        Ok("cc-wifi") => {state.shell.control_center_open=true;state.shell.cc.open(crate::control_panel::Page::Wifi);}
-        Ok("cc-bluetooth") => {state.shell.control_center_open=true;state.shell.cc.open(crate::control_panel::Page::Bluetooth);}
-        Ok("cc-sound") => {state.shell.control_center_open=true;state.shell.cc.open(crate::control_panel::Page::Sound);}
+        Ok("cc-wifi") => {
+            state.shell.control_center_open = true;
+            state.shell.cc.open(crate::control_panel::Page::Wifi);
+        }
+        Ok("cc-bluetooth") => {
+            state.shell.control_center_open = true;
+            state.shell.cc.open(crate::control_panel::Page::Bluetooth);
+        }
+        Ok("cc-sound") => {
+            state.shell.control_center_open = true;
+            state.shell.cc.open(crate::control_panel::Page::Sound);
+        }
         Ok("menu-hud") => {
-            state.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(1400)), |_, _, s| {
-                s.shell.toasts.clear();
-                s.open_or_focus_builtin(BuiltinWindowKind::QuickNotes);
-                if let Some(w) = s.windows.iter_mut().find(|w| w.app_id == "builtin.notes") {
-                    w.x = 76;
-                    w.y = 66;
-                }
-                let item = |id: i32, label: &str, shortcut: &str, checked: bool, children: Vec<crate::appmenu::MenuNode>| {
-                    crate::appmenu::MenuNode {
-                        id,
-                        label: label.into(),
-                        shortcut: shortcut.into(),
-                        enabled: true,
-                        visible: true,
-                        separator: false,
-                        checked,
-                        radio: false,
-                        submenu: !children.is_empty(),
-                        children,
+            state.loop_handle.insert_source(
+                Timer::from_duration(Duration::from_millis(1400)),
+                |_, _, s| {
+                    s.shell.toasts.clear();
+                    s.open_or_focus_builtin(BuiltinWindowKind::QuickNotes);
+                    if let Some(w) = s.windows.iter_mut().find(|w| w.app_id == "builtin.notes") {
+                        w.x = 76;
+                        w.y = 66;
                     }
-                };
-                let root = item(
-                    0,
-                    "",
-                    "",
-                    false,
-                    vec![
-                        item(
-                            1,
-                            "Файл",
-                            "",
-                            false,
-                            vec![
-                                item(10, "Сохранить заметку", "⌘S", false, vec![]),
-                                item(
-                                    11,
-                                    "Экспорт",
-                                    "",
-                                    false,
-                                    vec![
-                                        item(12, "Экспортировать как PDF…", "⇧⌘E", false, vec![]),
-                                        item(13, "Экспортировать в Markdown…", "⌥⌘M", false, vec![]),
-                                    ],
-                                ),
-                            ],
-                        ),
-                        item(
-                            2,
-                            "Правка",
-                            "",
-                            false,
-                            vec![item(20, "Найти и заменить…", "⌥⌘F", false, vec![])],
-                        ),
-                        item(
-                            3,
-                            "Вид",
-                            "",
-                            false,
-                            vec![item(30, "Режим фокуса", "⌃⌘F", true, vec![])],
-                        ),
-                    ],
-                );
-                s.shell.client_menu = Some(std::sync::Arc::new(root));
-                s.shell.client_generation = 1;
-                s.open_picker(crate::shell::SpotlightMode::MenuHud);
-                if let Ok(q) = std::env::var("FEATHER_DEBUG_HUD_QUERY") {
-                    s.shell.spotlight_query = q;
-                    s.spotlight_refresh();
-                }
-                s.needs_redraw = true;
-                TimeoutAction::Drop
-            })?;
+                    let item =
+                        |id: i32,
+                         label: &str,
+                         shortcut: &str,
+                         checked: bool,
+                         children: Vec<crate::appmenu::MenuNode>| {
+                            crate::appmenu::MenuNode {
+                                id,
+                                label: label.into(),
+                                shortcut: shortcut.into(),
+                                enabled: true,
+                                visible: true,
+                                separator: false,
+                                checked,
+                                radio: false,
+                                submenu: !children.is_empty(),
+                                children,
+                            }
+                        };
+                    let root = item(
+                        0,
+                        "",
+                        "",
+                        false,
+                        vec![
+                            item(
+                                1,
+                                "Файл",
+                                "",
+                                false,
+                                vec![
+                                    item(10, "Сохранить заметку", "⌘S", false, vec![]),
+                                    item(
+                                        11,
+                                        "Экспорт",
+                                        "",
+                                        false,
+                                        vec![
+                                            item(
+                                                12,
+                                                "Экспортировать как PDF…",
+                                                "⇧⌘E",
+                                                false,
+                                                vec![],
+                                            ),
+                                            item(
+                                                13,
+                                                "Экспортировать в Markdown…",
+                                                "⌥⌘M",
+                                                false,
+                                                vec![],
+                                            ),
+                                        ],
+                                    ),
+                                ],
+                            ),
+                            item(
+                                2,
+                                "Правка",
+                                "",
+                                false,
+                                vec![item(20, "Найти и заменить…", "⌥⌘F", false, vec![])],
+                            ),
+                            item(
+                                3,
+                                "Вид",
+                                "",
+                                false,
+                                vec![item(30, "Режим фокуса", "⌃⌘F", true, vec![])],
+                            ),
+                        ],
+                    );
+                    s.shell.client_menu = Some(std::sync::Arc::new(root));
+                    s.shell.client_generation = 1;
+                    s.open_picker(crate::shell::SpotlightMode::MenuHud);
+                    if let Ok(q) = std::env::var("FEATHER_DEBUG_HUD_QUERY") {
+                        s.shell.spotlight_query = q;
+                        s.spotlight_refresh();
+                    }
+                    s.needs_redraw = true;
+                    TimeoutAction::Drop
+                },
+            )?;
         }
         Ok("pip") => {
-            state.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(1600)), |_, _, s| {
-                s.shell.toasts.clear();
-                s.open_or_focus_builtin(BuiltinWindowKind::SystemSettings);
-                if let Some(w) = s.windows.iter_mut().find(|w| w.app_id == "builtin.settings") {
-                    w.x = (s.shell.screen_w - w.width - 170).max(48);
-                    w.y = 76;
-                }
-                s.open_or_focus_builtin(BuiltinWindowKind::QuickNotes);
-                if let Some(id) = s.windows.iter().find(|w| w.app_id == "builtin.notes").map(|w| w.id) {
-                    let _ = s.set_window_pip_state(id, true, true, true);
-                }
-                s.needs_redraw = true;
-                TimeoutAction::Drop
-            })?;
+            state.loop_handle.insert_source(
+                Timer::from_duration(Duration::from_millis(1600)),
+                |_, _, s| {
+                    s.shell.toasts.clear();
+                    s.open_or_focus_builtin(BuiltinWindowKind::SystemSettings);
+                    if let Some(w) = s
+                        .windows
+                        .iter_mut()
+                        .find(|w| w.app_id == "builtin.settings")
+                    {
+                        w.x = (s.shell.screen_w - w.width - 170).max(48);
+                        w.y = 76;
+                    }
+                    s.open_or_focus_builtin(BuiltinWindowKind::QuickNotes);
+                    if let Some(id) = s
+                        .windows
+                        .iter()
+                        .find(|w| w.app_id == "builtin.notes")
+                        .map(|w| w.id)
+                    {
+                        let _ = s.set_window_pip_state(id, true, true, true);
+                    }
+                    s.needs_redraw = true;
+                    TimeoutAction::Drop
+                },
+            )?;
         }
         Ok("space-banner") => {
-            state.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(1800)), |_, _, s| {
-                s.shell.toasts.clear();
-                s.spaces = crate::spaces::Spaces { current: 1, count: 3 };
-                s.set_space_mode(1, crate::space_layout::SpaceMode::Tape, false);
-                s.show_space_banner(false);
-                TimeoutAction::Drop
-            })?;
+            state.loop_handle.insert_source(
+                Timer::from_duration(Duration::from_millis(1800)),
+                |_, _, s| {
+                    s.shell.toasts.clear();
+                    s.spaces = crate::spaces::Spaces {
+                        current: 1,
+                        count: 3,
+                    };
+                    s.set_space_mode(1, crate::space_layout::SpaceMode::Tape, false);
+                    s.show_space_banner(false);
+                    TimeoutAction::Drop
+                },
+            )?;
         }
         Ok("sound-mixer") => {
             state.controls = None;
-            state.loop_handle.insert_source(Timer::from_duration(Duration::from_millis(1400)), |_, _, s| {
-                s.shell.toasts.clear();
-                let vol = |pct: u32| vec![(pct * 65536 + 50) / 100; 2];
-                s.shell.cc.audio = crate::controls::Audio {
-                    default: "alsa_output.speakers".into(),
-                    sinks: vec![
-                        crate::controls::Sink {
-                            index: 1,
-                            name: "alsa_output.speakers".into(),
-                            label: "Динамики MacBook Pro".into(),
-                            channels: vol(72),
-                            ..Default::default()
-                        },
-                        crate::controls::Sink {
-                            index: 2,
-                            name: "alsa_output.usb_dac".into(),
-                            label: "USB ЦАП · Наушники".into(),
-                            channels: vol(58),
-                            headphones: true,
-                            ..Default::default()
-                        },
-                    ],
-                    streams: vec![
-                        crate::controls::AudioStream {
-                            index: 41,
-                            name: "Google Chrome".into(),
-                            subtitle: "YouTube — 4K HDR".into(),
-                            sink_index: 1,
-                            sink_name: "alsa_output.speakers".into(),
-                            channels: vol(85),
-                            ..Default::default()
-                        },
-                        crate::controls::AudioStream {
-                            index: 42,
-                            name: "Telegram Desktop".into(),
-                            subtitle: "Голосовой чат".into(),
-                            sink_index: 2,
-                            sink_name: "alsa_output.usb_dac".into(),
-                            channels: vol(64),
-                            ..Default::default()
-                        },
-                        crate::controls::AudioStream {
-                            index: 43,
-                            name: "Музыка".into(),
-                            subtitle: "Lossless FLAC".into(),
-                            sink_index: 1,
-                            sink_name: "alsa_output.speakers".into(),
-                            channels: vol(40),
-                            ..Default::default()
-                        },
-                    ],
-                    ..Default::default()
-                };
-                s.open_or_focus_builtin(BuiltinWindowKind::SystemSettings);
-                s.apply_system_setting(crate::system_settings::Action::Page(crate::system_settings::Page::Sound));
-                s.system_settings.scroll = 640.0;
-                if let Some(w) = s.windows.iter_mut().find(|w| w.app_id == "builtin.settings") {
-                    w.x = 40;
-                    w.y = 48;
-                }
-                s.mark_settings_dirty();
-                s.shell.control_center_open = true;
-                s.shell.cc.open(crate::control_panel::Page::Sound);
-                s.shell.cc.sound_only = true;
-                s.shell.topbar_dirty = true;
-                s.shell.overlay_dirty = true;
-                s.needs_redraw = true;
-                TimeoutAction::Drop
-            })?;
+            state.loop_handle.insert_source(
+                Timer::from_duration(Duration::from_millis(1400)),
+                |_, _, s| {
+                    s.shell.toasts.clear();
+                    let vol = |pct: u32| vec![(pct * 65536 + 50) / 100; 2];
+                    s.shell.cc.audio = crate::controls::Audio {
+                        default: "alsa_output.speakers".into(),
+                        sinks: vec![
+                            crate::controls::Sink {
+                                index: 1,
+                                name: "alsa_output.speakers".into(),
+                                label: "Динамики MacBook Pro".into(),
+                                channels: vol(72),
+                                ..Default::default()
+                            },
+                            crate::controls::Sink {
+                                index: 2,
+                                name: "alsa_output.usb_dac".into(),
+                                label: "USB ЦАП · Наушники".into(),
+                                channels: vol(58),
+                                headphones: true,
+                                ..Default::default()
+                            },
+                        ],
+                        streams: vec![
+                            crate::controls::AudioStream {
+                                index: 41,
+                                name: "Google Chrome".into(),
+                                subtitle: "YouTube — 4K HDR".into(),
+                                sink_index: 1,
+                                sink_name: "alsa_output.speakers".into(),
+                                channels: vol(85),
+                                ..Default::default()
+                            },
+                            crate::controls::AudioStream {
+                                index: 42,
+                                name: "Telegram Desktop".into(),
+                                subtitle: "Голосовой чат".into(),
+                                sink_index: 2,
+                                sink_name: "alsa_output.usb_dac".into(),
+                                channels: vol(64),
+                                ..Default::default()
+                            },
+                            crate::controls::AudioStream {
+                                index: 43,
+                                name: "Музыка".into(),
+                                subtitle: "Lossless FLAC".into(),
+                                sink_index: 1,
+                                sink_name: "alsa_output.speakers".into(),
+                                channels: vol(40),
+                                ..Default::default()
+                            },
+                        ],
+                        ..Default::default()
+                    };
+                    s.open_or_focus_builtin(BuiltinWindowKind::SystemSettings);
+                    s.apply_system_setting(crate::system_settings::Action::Page(
+                        crate::system_settings::Page::Sound,
+                    ));
+                    s.system_settings.scroll = 640.0;
+                    if let Some(w) = s
+                        .windows
+                        .iter_mut()
+                        .find(|w| w.app_id == "builtin.settings")
+                    {
+                        w.x = 40;
+                        w.y = 48;
+                    }
+                    s.mark_settings_dirty();
+                    s.shell.control_center_open = true;
+                    s.shell.cc.open(crate::control_panel::Page::Sound);
+                    s.shell.cc.sound_only = true;
+                    s.shell.topbar_dirty = true;
+                    s.shell.overlay_dirty = true;
+                    s.needs_redraw = true;
+                    TimeoutAction::Drop
+                },
+            )?;
         }
-        Ok("settings-network") => state.apply_system_setting(crate::system_settings::Action::Page(crate::system_settings::Page::Network)),
-        Ok("settings-bluetooth") => state.apply_system_setting(crate::system_settings::Action::Page(crate::system_settings::Page::Bluetooth)),
-        Ok("settings-defaults") => state.apply_system_setting(crate::system_settings::Action::Page(crate::system_settings::Page::Defaults)),
+        Ok("settings-displays") => state.apply_system_setting(
+            crate::system_settings::Action::Page(crate::system_settings::Page::Displays),
+        ),
+        Ok("settings-network") => state.apply_system_setting(crate::system_settings::Action::Page(
+            crate::system_settings::Page::Network,
+        )),
+        Ok("settings-bluetooth") => state.apply_system_setting(
+            crate::system_settings::Action::Page(crate::system_settings::Page::Bluetooth),
+        ),
+        Ok("settings-defaults") => state.apply_system_setting(
+            crate::system_settings::Action::Page(crate::system_settings::Page::Defaults),
+        ),
         Ok("settings-keyboard") => {
-            state.apply_system_setting(crate::system_settings::Action::Page(crate::system_settings::Page::Keyboard));
+            state.apply_system_setting(crate::system_settings::Action::Page(
+                crate::system_settings::Page::Keyboard,
+            ));
             state.system_settings.scroll = 420.0;
         }
         Ok("settings-browser-picker") => {
-            state.apply_system_setting(crate::system_settings::Action::Page(crate::system_settings::Page::Defaults));
-            state.apply_system_setting(crate::system_settings::Action::AppPicker(crate::system_preferences::DefaultKind::Browser));
+            state.apply_system_setting(crate::system_settings::Action::Page(
+                crate::system_settings::Page::Defaults,
+            ));
+            state.apply_system_setting(crate::system_settings::Action::AppPicker(
+                crate::system_preferences::DefaultKind::Browser,
+            ));
         }
-        Ok("settings-privacy") => state.apply_system_setting(crate::system_settings::Action::Page(crate::system_settings::Page::Privacy)),
-        Ok("settings-accessibility") => state.apply_system_setting(crate::system_settings::Action::Page(crate::system_settings::Page::Accessibility)),
-        Ok("settings-language") => state.apply_system_setting(crate::system_settings::Action::Page(crate::system_settings::Page::Language)),
+        Ok("settings-privacy") => state.apply_system_setting(crate::system_settings::Action::Page(
+            crate::system_settings::Page::Privacy,
+        )),
+        Ok("settings-accessibility") => state.apply_system_setting(
+            crate::system_settings::Action::Page(crate::system_settings::Page::Accessibility),
+        ),
+        Ok("settings-language") => state.apply_system_setting(
+            crate::system_settings::Action::Page(crate::system_settings::Page::Language),
+        ),
         Ok("settings-screenshots") => {
-            state.apply_system_setting(crate::system_settings::Action::Page(crate::system_settings::Page::Desktop));
+            state.apply_system_setting(crate::system_settings::Action::Page(
+                crate::system_settings::Page::Desktop,
+            ));
             state.system_settings.scroll = 320.0;
             state.mark_settings_dirty();
         }
@@ -3765,7 +4522,6 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
         _ => {}
     }
 
-
     state.start_power();
     // Slow housekeeping: clock, RSS, toasts. Nothing else polls.
     arm_housekeeping(&mut state, Duration::from_secs(1));
@@ -3779,10 +4535,10 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
             .any(|w| w.app_id == "builtin.settings" && w.is_visible());
         let network_settings_open =
             settings_visible && state.system_settings.page == crate::system_settings::Page::Network;
-        let bluetooth_settings_open =
-            settings_visible && state.system_settings.page == crate::system_settings::Page::Bluetooth;
-        let defaults_settings_open =
-            settings_visible && state.system_settings.page == crate::system_settings::Page::Defaults;
+        let bluetooth_settings_open = settings_visible
+            && state.system_settings.page == crate::system_settings::Page::Bluetooth;
+        let defaults_settings_open = settings_visible
+            && state.system_settings.page == crate::system_settings::Page::Defaults;
         let privacy_settings_open =
             settings_visible && state.system_settings.page == crate::system_settings::Page::Privacy;
         if !network_settings_open && state.system_settings.wifi_target.is_some() {
@@ -3797,11 +4553,14 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
             state.system_settings.privacy_picker = false;
             state.system_settings.privacy_query.clear();
         }
-        if let Some(controls)=&mut state.controls {
-            let sound_settings_open =
-                settings_visible && state.system_settings.page == crate::system_settings::Page::Sound;
+        if let Some(controls) = &mut state.controls {
+            let sound_settings_open = settings_visible
+                && state.system_settings.page == crate::system_settings::Page::Sound;
             let wifi_open = (state.shell.control_center_open
-                && matches!(state.shell.cc.page, crate::control_panel::Page::Wifi | crate::control_panel::Page::Password))
+                && matches!(
+                    state.shell.cc.page,
+                    crate::control_panel::Page::Wifi | crate::control_panel::Page::Password
+                ))
                 || network_settings_open;
             let bluetooth_open = (state.shell.control_center_open
                 && state.shell.cc.page == crate::control_panel::Page::Bluetooth)
@@ -3816,10 +4575,14 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
                 sound_streams_open,
             );
         }
-        if !state.shell.control_center_open {state.shell.cc.close();}
+        if !state.shell.control_center_open {
+            state.shell.cc.close();
+        }
         state.sync_modal_keyboard_focus();
         state.flush_appmenu_commands();
-        if let Some(tray)=&mut state.tray{tray.sync_menu(state.shell.tray_open_ids());}
+        if let Some(tray) = &mut state.tray {
+            tray.sync_menu(state.shell.tray_open_ids());
+        }
         if state.pointer_focus_dirty {
             state.refresh_pointer_focus();
         }
@@ -3827,6 +4590,7 @@ pub fn run_compositor() -> Result<(), Box<dyn std::error::Error>> {
         state.refresh_lock();
         state.sync_idle_inhibit();
         state.flush_hotplug();
+        state.flush_output_change();
         state.flush_display_mode();
         state.render_if_needed();
         if let Err(err) = state.display_handle.flush_clients() {
@@ -3911,7 +4675,10 @@ mod dialog_stack_tests {
         assert_eq!(chain, vec![1, 2, 3]);
 
         let mut siblings = vec![10, 20, 99, 1];
-        assert!(enforce_child_dialog_order(&mut siblings, &[(10, 1), (20, 1)]));
+        assert!(enforce_child_dialog_order(
+            &mut siblings,
+            &[(10, 1), (20, 1)]
+        ));
         assert_eq!(siblings, vec![99, 1, 10, 20]);
     }
 }

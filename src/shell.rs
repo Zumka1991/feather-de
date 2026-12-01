@@ -13,15 +13,16 @@ use smithay::{
 };
 use tiny_skia::{Color, PixmapMut};
 
-use crate::apps::{ eval_spotlight_math, AppAction, AppEntry, AppRegistry, BuiltinWindowKind, IconKind};
+use crate::apps::{
+    eval_spotlight_math, AppAction, AppEntry, AppRegistry, BuiltinWindowKind, IconKind,
+};
 use crate::icons::{draw_icon, IconCache};
 use crate::text::FontSystem;
 use crate::theme::{
-    appearance, draw_control_center_icon, draw_feather_logo, draw_glass_panel, draw_search_icon,
-    draw_wifi_icon, fill_circle, fill_rounded_rect, palette, rgba, stroke_circle,
+    appearance, dock_icon, draw_control_center_icon, draw_feather_logo, draw_glass_panel,
+    draw_search_icon, draw_wifi_icon, fill_circle, fill_rounded_rect, palette, rgba, stroke_circle,
     stroke_line, stroke_rounded_rect, to_phys, ui_scale, with_alpha, Appearance, WallpaperTheme,
-    DOCK_BOTTOM_MARGIN, DOCK_ICON_GAP, DOCK_PAD_X, DOCK_PAD_Y, DOCK_RADIUS, dock_icon,
-    TOP_BAR_HEIGHT,
+    DOCK_BOTTOM_MARGIN, DOCK_ICON_GAP, DOCK_PAD_X, DOCK_PAD_Y, DOCK_RADIUS, TOP_BAR_HEIGHT,
 };
 
 /// The wallpaper is a smooth gradient: render it at 1/WALLPAPER_DIV resolution and let the GPU
@@ -42,14 +43,21 @@ pub fn wallpaper_buffer_size(w: i32, h: i32) -> (i32, i32) {
 }
 
 fn new_buffer(w: i32, h: i32) -> MemoryRenderBuffer {
-    MemoryRenderBuffer::new(Fourcc::Abgr8888, (w.max(1), h.max(1)), 1, Transform::Normal, None)
+    MemoryRenderBuffer::new(
+        Fourcc::Abgr8888,
+        (w.max(1), h.max(1)),
+        1,
+        Transform::Normal,
+        None,
+    )
 }
 
 /// A 4×4 black buffer, stretched (with `src`) to dim the desktop behind Mission Control
 fn black_buffer() -> MemoryRenderBuffer {
     let mut b = new_buffer(4, 4);
     let _ = b.render().draw(|buf| {
-        buf.chunks_exact_mut(4).for_each(|px| px.copy_from_slice(&[0, 0, 0, 255]));
+        buf.chunks_exact_mut(4)
+            .for_each(|px| px.copy_from_slice(&[0, 0, 0, 255]));
         Result::<_, ()>::Ok(vec![Rectangle::from_size((4, 4).into())])
     });
     b
@@ -117,10 +125,15 @@ impl BarColors {
     fn with_alpha(dark: bool, veil_alpha: f32) -> Self {
         let opaque = crate::theme::reduce_transparency();
         let hc = crate::theme::high_contrast();
-        let alpha_u8 = ((veil_alpha + if hc { 0.14 } else { 0.0 }).clamp(0.0, 0.85) * 255.0).round() as u8;
+        let alpha_u8 =
+            ((veil_alpha + if hc { 0.14 } else { 0.0 }).clamp(0.0, 0.85) * 255.0).round() as u8;
         if dark {
             Self {
-                tint: if opaque { rgba(34, 34, 38, 255) } else { rgba(10, 12, 16, alpha_u8) },
+                tint: if opaque {
+                    rgba(34, 34, 38, 255)
+                } else {
+                    rgba(10, 12, 16, alpha_u8)
+                },
                 text: rgba(255, 255, 255, if hc { 255 } else { 246 }),
                 dim: rgba(255, 255, 255, if hc { 180 } else { 136 }),
                 highlight: rgba(255, 255, 255, if hc { 76 } else { 52 }),
@@ -129,7 +142,11 @@ impl BarColors {
             }
         } else {
             Self {
-                tint: if opaque { rgba(244, 244, 246, 255) } else { rgba(250, 251, 254, alpha_u8) },
+                tint: if opaque {
+                    rgba(244, 244, 246, 255)
+                } else {
+                    rgba(250, 251, 254, alpha_u8)
+                },
                 text: rgba(0, 0, 0, if hc { 255 } else { 236 }),
                 dim: rgba(0, 0, 0, if hc { 165 } else { 120 }),
                 highlight: rgba(0, 0, 0, if hc { 52 } else { 36 }),
@@ -195,7 +212,11 @@ pub fn analyze_bar(sample: &tiny_skia::Pixmap, screen_h: i32) -> BarProfile {
     let rows = rows.min(sample.height() as usize);
     let w = sample.width() as usize;
     if w == 0 || rows == 0 {
-        return BarProfile { mean: 1.0, low: 1.0, high: 1.0 };
+        return BarProfile {
+            mean: 1.0,
+            low: 1.0,
+            high: 1.0,
+        };
     }
     let data = sample.data();
     let cols = w.min(64);
@@ -214,9 +235,15 @@ pub fn analyze_bar(sample: &tiny_skia::Pixmap, screen_h: i32) -> BarProfile {
                     continue;
                 }
                 let inv = 255.0 / a;
-                let r = crate::theme::srgb_u8_to_linear((px[0] as f32 * inv).round().clamp(0.0, 255.0) as u8);
-                let g = crate::theme::srgb_u8_to_linear((px[1] as f32 * inv).round().clamp(0.0, 255.0) as u8);
-                let b = crate::theme::srgb_u8_to_linear((px[2] as f32 * inv).round().clamp(0.0, 255.0) as u8);
+                let r = crate::theme::srgb_u8_to_linear(
+                    (px[0] as f32 * inv).round().clamp(0.0, 255.0) as u8,
+                );
+                let g = crate::theme::srgb_u8_to_linear(
+                    (px[1] as f32 * inv).round().clamp(0.0, 255.0) as u8,
+                );
+                let b = crate::theme::srgb_u8_to_linear(
+                    (px[2] as f32 * inv).round().clamp(0.0, 255.0) as u8,
+                );
                 c_sum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
                 c_n += 1.0;
             }
@@ -235,7 +262,11 @@ pub fn analyze_bar(sample: &tiny_skia::Pixmap, screen_h: i32) -> BarProfile {
         }
     }
     if count == 0 {
-        return BarProfile { mean: 1.0, low: 1.0, high: 1.0 };
+        return BarProfile {
+            mean: 1.0,
+            low: 1.0,
+            high: 1.0,
+        };
     }
     let slice = &mut weighted[..count];
     slice.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -257,13 +288,26 @@ pub fn bar_luma(glass: &tiny_skia::Pixmap, screen_h: i32) -> f32 {
 /// True when a tray icon is too close in brightness to the bar to stand out; it then gets
 /// a soft chip behind it. Icons keep their own colours (white symbolic ones included).
 /// Menu bar item of Larvis's desktop: a small screen with his dot in the middle
-fn draw_larvis_desktop_icon(pm: &mut PixmapMut, cx: f32, cy: f32, color: Color, tint: Color, shown: bool) {
+fn draw_larvis_desktop_icon(
+    pm: &mut PixmapMut,
+    cx: f32,
+    cy: f32,
+    color: Color,
+    tint: Color,
+    shown: bool,
+) {
     let (w, h) = (17.0, 13.0);
     let (x, y) = (cx - w * 0.5, cy - h * 0.5);
     if shown {
         fill_rounded_rect(pm, x, y, w, h, 3.0, color);
         let tint = tint.to_color_u8();
-        fill_circle(pm, cx, cy, 2.6, rgba(tint.red(), tint.green(), tint.blue(), 255));
+        fill_circle(
+            pm,
+            cx,
+            cy,
+            2.6,
+            rgba(tint.red(), tint.green(), tint.blue(), 255),
+        );
     } else {
         stroke_rounded_rect(pm, x + 0.6, y + 0.6, w - 1.2, h - 1.2, 2.6, 1.3, color);
         fill_circle(pm, cx, cy, 2.3, color);
@@ -274,7 +318,9 @@ pub fn tray_icon_needs_chip(icon: &tiny_skia::Pixmap, dark_bar: bool) -> bool {
     let (mut n, mut luma) = (0.0f32, 0.0f32);
     for px in icon.data().chunks_exact(4) {
         let a = px[3] as f32;
-        if a < 64.0 { continue; }
+        if a < 64.0 {
+            continue;
+        }
         luma += 0.2126 * px[0] as f32 / a + 0.7152 * px[1] as f32 / a + 0.0722 * px[2] as f32 / a;
         n += 1.0;
     }
@@ -298,7 +344,11 @@ pub struct DockMap {
 impl DockMap {
     pub fn point(self, x: f32, y: f32) -> (f32, f32) {
         use crate::theme::DockEdge::*;
-        match self.edge { Bottom => (x, y), Left => (self.depth - y, x), Right => (y, x) }
+        match self.edge {
+            Bottom => (x, y),
+            Left => (self.depth - y, x),
+            Right => (y, x),
+        }
     }
     pub fn rect(self, r: R) -> R {
         use crate::theme::DockEdge::*;
@@ -311,7 +361,11 @@ impl DockMap {
     /// Buffer point back to layout axes
     pub fn unpoint(self, bx: f32, by: f32) -> (f32, f32) {
         use crate::theme::DockEdge::*;
-        match self.edge { Bottom => (bx, by), Left => (by, self.depth - bx), Right => (by, bx) }
+        match self.edge {
+            Bottom => (bx, by),
+            Left => (by, self.depth - bx),
+            Right => (by, bx),
+        }
     }
 }
 
@@ -351,7 +405,14 @@ impl MissionOverlay {
     fn strip_rects(&self) -> Vec<R> {
         self.tiles
             .iter()
-            .map(|t| R::new(t.rect.x - 8.0, t.rect.y - 8.0, t.rect.w + 16.0, t.rect.h + 50.0))
+            .map(|t| {
+                R::new(
+                    t.rect.x - 8.0,
+                    t.rect.y - 8.0,
+                    t.rect.w + 16.0,
+                    t.rect.h + 50.0,
+                )
+            })
             .collect()
     }
 }
@@ -430,11 +491,28 @@ pub fn draw_any_icon(
 
 /// Magnified Dock icons change size with every pointer move: never queue one exact
 /// raster per transient size, resample a bucket image instead.
-pub fn draw_resampled_icon(pixmap: &mut PixmapMut, icons: &mut IconCache, icon: &AppIcon, label: &str, x: f32, y: f32, size: f32) {
+pub fn draw_resampled_icon(
+    pixmap: &mut PixmapMut,
+    icons: &mut IconCache,
+    icon: &AppIcon,
+    label: &str,
+    x: f32,
+    y: f32,
+    size: f32,
+) {
     draw_cached_icon(pixmap, icons, icon, label, x, y, size, false);
 }
 
-fn draw_cached_icon(pixmap: &mut PixmapMut, icons: &mut IconCache, icon: &AppIcon, label: &str, x: f32, y: f32, size: f32, exact: bool) {
+fn draw_cached_icon(
+    pixmap: &mut PixmapMut,
+    icons: &mut IconCache,
+    icon: &AppIcon,
+    label: &str,
+    x: f32,
+    y: f32,
+    size: f32,
+    exact: bool,
+) {
     let phys = size * ui_scale();
     // Whole-pixel sizes (resting Dock, Spotlight, switcher) get an icon rasterized at that
     // exact size on the worker and are only copied here. Resampling a bucket image on the
@@ -444,34 +522,71 @@ fn draw_cached_icon(pixmap: &mut PixmapMut, icons: &mut IconCache, icon: &AppIco
             let key = crate::icons::IconKey::new(icon, label, px);
             if let Some(pm) = icons.get(&key) {
                 // An evicted entry keeps only its small preview, which still needs scaling.
-                if pm.width() == px { crate::icons::blit_icon(pixmap, pm, x, y); }
-                else { draw_icon(pixmap, pm, x, y, size); }
+                if pm.width() == px {
+                    crate::icons::blit_icon(pixmap, pm, x, y);
+                } else {
+                    draw_icon(pixmap, pm, x, y, size);
+                }
                 return;
             }
             key
         }
         None => {
-            let key = crate::icons::IconKey::new(icon, label, crate::icons::icon_bucket(phys.ceil() as u32));
-            if let Some(pm) = icons.get(&key) { draw_icon(pixmap, pm, x, y, size); return; }
+            let key = crate::icons::IconKey::new(
+                icon,
+                label,
+                crate::icons::icon_bucket(phys.ceil() as u32),
+            );
+            if let Some(pm) = icons.get(&key) {
+                draw_icon(pixmap, pm, x, y, size);
+                return;
+            }
             key
         }
     };
     // Until it arrives (scale change, another surface's size), scale any cached size of
     // the same icon rather than flashing a placeholder; only the request above is queued.
-    if let Some(pm) = icons.other_size(&key, phys.ceil() as u32) { draw_icon(pixmap, pm, x, y, size); }
-    else { fill_rounded_rect(pixmap, x, y, size, size, size * 0.22, palette().control_fill); }
+    if let Some(pm) = icons.other_size(&key, phys.ceil() as u32) {
+        draw_icon(pixmap, pm, x, y, size);
+    } else {
+        fill_rounded_rect(
+            pixmap,
+            x,
+            y,
+            size,
+            size,
+            size * 0.22,
+            palette().control_fill,
+        );
+    }
 }
 
 /// `minute` lies in [from, to), the window wrapping past midnight when to < from
 pub fn in_window(minute: u16, from: u16, to: u16) -> bool {
-    if from <= to { (from..to).contains(&minute) } else { minute >= from || minute < to }
+    if from <= to {
+        (from..to).contains(&minute)
+    } else {
+        minute >= from || minute < to
+    }
 }
 
 /// Offered «Не беспокоить» windows, cycled by a click
-pub const DND_WINDOWS: [(u16, u16); 5] = [(22 * 60, 7 * 60), (23 * 60, 8 * 60), (21 * 60, 7 * 60), (0, 9 * 60), (13 * 60, 14 * 60)];
+pub const DND_WINDOWS: [(u16, u16); 5] = [
+    (22 * 60, 7 * 60),
+    (23 * 60, 8 * 60),
+    (21 * 60, 7 * 60),
+    (0, 9 * 60),
+    (13 * 60, 14 * 60),
+];
 
 pub fn dnd_window_label((from, to): (u16, u16)) -> String {
-    format!("{}:{:02} – {}:{:02}", from / 60, from % 60, to / 60, to % 60)
+    format!(
+        "{}:{:02} – {}:{:02}",
+        from / 60,
+        from % 60,
+        to / 60,
+        to % 60
+    )
 }
 
 #[derive(Debug, Clone)]
@@ -496,10 +611,18 @@ pub struct NotificationToast {
 
 impl NotificationToast {
     fn buttons(&self) -> impl Iterator<Item = (usize, &(String, String))> {
-        self.actions.iter().enumerate().filter(|(_, (k, _))| k != "default").take(3)
+        self.actions
+            .iter()
+            .enumerate()
+            .filter(|(_, (k, _))| k != "default")
+            .take(3)
     }
     fn height(&self) -> f32 {
-        if self.buttons().next().is_some() { TOAST_H + TOAST_BUTTON_H + 10.0 } else { TOAST_H }
+        if self.buttons().next().is_some() {
+            TOAST_H + TOAST_BUTTON_H + 10.0
+        } else {
+            TOAST_H
+        }
     }
 }
 
@@ -516,7 +639,20 @@ const CENTER_GROUP_H: f32 = 26.0;
 /// The month calendar above the notifications: header, weekdays and six weeks
 const CALENDAR_H: f32 = 236.0;
 const CALENDAR_ROW_H: f32 = 26.0;
-const MONTHS: [&str; 12] = ["Январь", "Февраль", "Март", "Апрель", "Май", "Июнь", "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"];
+const MONTHS: [&str; 12] = [
+    "Январь",
+    "Февраль",
+    "Март",
+    "Апрель",
+    "Май",
+    "Июнь",
+    "Июль",
+    "Август",
+    "Сентябрь",
+    "Октябрь",
+    "Ноябрь",
+    "Декабрь",
+];
 const WEEKDAYS: [&str; 7] = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 
 /// Six weeks from the Monday on or before the 1st: (day, in this month), so the card never
@@ -655,7 +791,8 @@ impl Bounce {
         if self.finish_at.is_none() {
             let period = BOUNCE_PERIOD as f64;
             let cycle = (now.duration_since(self.started).as_secs_f64() / period).floor();
-            self.finish_at = Some(self.started + std::time::Duration::from_secs_f64((cycle + 1.0) * period));
+            self.finish_at =
+                Some(self.started + std::time::Duration::from_secs_f64((cycle + 1.0) * period));
         }
     }
 
@@ -666,7 +803,14 @@ impl Bounce {
         let cycles = t.floor();
         let over = self.finish_at.is_some_and(|end| now >= end) || t >= 9.0;
         let f = t - cycles;
-        (if over { 0.0 } else { BOUNCE_HEIGHT * 4.0 * f * (1.0 - f) }, over)
+        (
+            if over {
+                0.0
+            } else {
+                BOUNCE_HEIGHT * 4.0 * f * (1.0 - f)
+            },
+            over,
+        )
     }
 }
 
@@ -771,11 +915,22 @@ pub enum ShellClickAction {
     NetworkSettings,
     BluetoothSettings,
     SoundSettings,
-    AppMenuActivate { generation: u64, id: i32 },
+    AppMenuActivate {
+        generation: u64,
+        id: i32,
+    },
     LaunchApp(AppAction, String),
     LaunchpadLaunch(usize),
-    Tray {key:String,action:crate::tray::Action,x:i32,y:i32},
-    TrayMenu {generation:u64,id:i32},
+    Tray {
+        key: String,
+        action: crate::tray::Action,
+        x: i32,
+        y: i32,
+    },
+    TrayMenu {
+        generation: u64,
+        id: i32,
+    },
     TrayOverflow,
     ActivateApp(usize),
     /// Ctrl+Alt+Del: raises the running task manager or starts it
@@ -870,7 +1025,11 @@ pub enum MenuRow {
     Separator,
 }
 
-fn item(label: impl Into<String>, shortcut: &'static str, action: Option<ShellClickAction>) -> MenuRow {
+fn item(
+    label: impl Into<String>,
+    shortcut: &'static str,
+    action: Option<ShellClickAction>,
+) -> MenuRow {
     MenuRow::Item {
         label: label.into(),
         shortcut: shortcut.into(),
@@ -903,7 +1062,10 @@ const MENU_PAD: f32 = 5.0;
 const MENU_MIN_W: f32 = 220.0;
 
 fn builtin(kind: BuiltinWindowKind, name: &str) -> Option<ShellClickAction> {
-    Some(ShellClickAction::LaunchApp(AppAction::BuiltinWindow(kind), name.into()))
+    Some(ShellClickAction::LaunchApp(
+        AppAction::BuiltinWindow(kind),
+        name.into(),
+    ))
 }
 
 pub(crate) fn menu_rows(menu: TopMenu, ctx: &MenuContext) -> Vec<MenuRow> {
@@ -914,49 +1076,131 @@ pub(crate) fn menu_rows(menu: TopMenu, ctx: &MenuContext) -> Vec<MenuRow> {
     match menu {
         TopMenu::Client(_) | TopMenu::Tray(_) | TopMenu::Input => Vec::new(),
         TopMenu::Feather => vec![
-            item("Об этом компьютере", "", builtin(BuiltinWindowKind::AboutFeather, "Об этом компьютере")),
-            item("Мастер приветствия…", "", builtin(BuiltinWindowKind::FirstRun, "Добро пожаловать в Пёрышко")),
-            item("Горячие клавиши…", "⇧⌘/", Some(ShellClickAction::ShowShortcuts)),
+            item(
+                "Об этом компьютере",
+                "",
+                builtin(BuiltinWindowKind::AboutFeather, "Об этом компьютере"),
+            ),
+            item(
+                "Мастер приветствия…",
+                "",
+                builtin(BuiltinWindowKind::FirstRun, "Добро пожаловать в Пёрышко"),
+            ),
+            item(
+                "Горячие клавиши…",
+                "⇧⌘/",
+                Some(ShellClickAction::ShowShortcuts),
+            ),
             Separator,
-            item("Системные настройки…", "", builtin(BuiltinWindowKind::SystemSettings, "Системные настройки")),
-            item("Мониторинг системы", "⌃⌥⌦", Some(ShellClickAction::TaskManager)),
-            item("Запись экрана…", "⌥⌘5", Some(ShellClickAction::ToggleScreenRecorder)),
-            item("Программы", "⌘A", Some(ShellClickAction::LaunchApp(crate::apps::AppAction::OpenLaunchpad, "Программы".into()))),
+            item(
+                "Системные настройки…",
+                "",
+                builtin(BuiltinWindowKind::SystemSettings, "Системные настройки"),
+            ),
+            item(
+                "Мониторинг системы",
+                "⌃⌥⌦",
+                Some(ShellClickAction::TaskManager),
+            ),
+            item(
+                "Запись экрана…",
+                "⌥⌘5",
+                Some(ShellClickAction::ToggleScreenRecorder),
+            ),
+            item(
+                "Программы",
+                "⌘A",
+                Some(ShellClickAction::LaunchApp(
+                    crate::apps::AppAction::OpenLaunchpad,
+                    "Программы".into(),
+                )),
+            ),
             Separator,
-            item("Перезагрузить оболочку", "⇧⌘R", Some(ShellClickAction::HotReloadShell)),
-            item("Свернуть все окна", "", Some(ShellClickAction::MinimizeAllWindows)),
+            item(
+                "Перезагрузить оболочку",
+                "⇧⌘R",
+                Some(ShellClickAction::HotReloadShell),
+            ),
+            item(
+                "Свернуть все окна",
+                "",
+                Some(ShellClickAction::MinimizeAllWindows),
+            ),
             Separator,
             item("Режим сна", "", Some(ShellClickAction::SleepSystem)),
             item("Перезагрузить…", "", Some(ShellClickAction::ConfirmRestart)),
             item("Выключить…", "", Some(ShellClickAction::ConfirmPowerOff)),
             Separator,
-            item("Заблокировать экран", "⌘L", Some(ShellClickAction::LockScreen)),
-            item("Выйти из Пёрышка…", "⌃⌥⌫", Some(ShellClickAction::QuitCompositor)),
+            item(
+                "Заблокировать экран",
+                "⌘L",
+                Some(ShellClickAction::LockScreen),
+            ),
+            item(
+                "Выйти из Пёрышка…",
+                "⌃⌥⌫",
+                Some(ShellClickAction::QuitCompositor),
+            ),
         ],
         TopMenu::App => {
-            let name = if has_app { ctx.app_name.as_str() } else { "Пёрышко" };
+            let name = if has_app {
+                ctx.app_name.as_str()
+            } else {
+                "Пёрышко"
+            };
             vec![
-                item(format!("Скрыть «{name}»"), "⌘H", on(has_app, ShellClickAction::HideApp)),
-                item("Скрыть остальные", "⌥⌘H", on(has_app, ShellClickAction::HideOthers)),
+                item(
+                    format!("Скрыть «{name}»"),
+                    "⌘H",
+                    on(has_app, ShellClickAction::HideApp),
+                ),
+                item(
+                    "Скрыть остальные",
+                    "⌥⌘H",
+                    on(has_app, ShellClickAction::HideOthers),
+                ),
                 item("Показать все", "", Some(ShellClickAction::ShowAllWindows)),
                 Separator,
                 match ctx.pinned {
-                    Some(true) => item("Удалить из Dock", "", Some(ShellClickAction::TogglePinFocused)),
-                    Some(false) => item("Оставить в Dock", "", Some(ShellClickAction::TogglePinFocused)),
+                    Some(true) => item(
+                        "Удалить из Dock",
+                        "",
+                        Some(ShellClickAction::TogglePinFocused),
+                    ),
+                    Some(false) => item(
+                        "Оставить в Dock",
+                        "",
+                        Some(ShellClickAction::TogglePinFocused),
+                    ),
                     None => item("Оставить в Dock", "", None),
                 },
                 Separator,
-                item(format!("Завершить «{name}»"), "⌘Q", on(has_app, ShellClickAction::QuitFocusedApp)),
+                item(
+                    format!("Завершить «{name}»"),
+                    "⌘Q",
+                    on(has_app, ShellClickAction::QuitFocusedApp),
+                ),
             ]
         }
         TopMenu::Window => {
             let mut rows = vec![
-                item("Свернуть", "⌘M", on(has_window, ShellClickAction::MinimizeFocused)),
-                item("Увеличить", "⌘F", on(has_window, ShellClickAction::ZoomFocused)),
+                item(
+                    "Свернуть",
+                    "⌘M",
+                    on(has_window, ShellClickAction::MinimizeFocused),
+                ),
+                item(
+                    "Увеличить",
+                    "⌘F",
+                    on(has_window, ShellClickAction::ZoomFocused),
+                ),
                 item(
                     "Войти в полноэкранный режим",
                     "",
-                    on(has_window && ctx.focused_is_wayland, ShellClickAction::FullscreenFocused),
+                    on(
+                        has_window && ctx.focused_is_wayland,
+                        ShellClickAction::FullscreenFocused,
+                    ),
                 ),
                 MenuRow::Item {
                     label: "Картинка в картинке (PiP)".into(),
@@ -969,7 +1213,10 @@ pub(crate) fn menu_rows(menu: TopMenu, ctx: &MenuContext) -> Vec<MenuRow> {
                 MenuRow::Item {
                     label: "Сквозь курсор (призрачное окно)".into(),
                     shortcut: "⌥⌘P".into(),
-                    action: on(has_window || ctx.pip, ShellClickAction::TogglePipGhostFocused),
+                    action: on(
+                        has_window || ctx.pip,
+                        ShellClickAction::TogglePipGhostFocused,
+                    ),
                     checked: ctx.pip_ghost,
                     radio: false,
                     submenu: None,
@@ -979,7 +1226,11 @@ pub(crate) fn menu_rows(menu: TopMenu, ctx: &MenuContext) -> Vec<MenuRow> {
             for (idx, mode) in crate::space_layout::SpaceMode::ALL.into_iter().enumerate() {
                 rows.push(MenuRow::Item {
                     label: mode.label().into(),
-                    shortcut: if idx == 0 { "⌃⌥M".into() } else { String::new() },
+                    shortcut: if idx == 0 {
+                        "⌃⌥M".into()
+                    } else {
+                        String::new()
+                    },
                     action: Some(ShellClickAction::SetSpaceMode(mode)),
                     checked: ctx.space_mode == mode,
                     radio: true,
@@ -987,14 +1238,26 @@ pub(crate) fn menu_rows(menu: TopMenu, ctx: &MenuContext) -> Vec<MenuRow> {
                 });
             }
             if ctx.space_mode == crate::space_layout::SpaceMode::Tape {
-                rows.push(item("Ширина колонки", "⌘R", on(has_window, ShellClickAction::CycleTapeWidth)));
+                rows.push(item(
+                    "Ширина колонки",
+                    "⌘R",
+                    on(has_window, ShellClickAction::CycleTapeWidth),
+                ));
             }
             if ctx.space_mode != crate::space_layout::SpaceMode::Free {
-                rows.push(item("Выровнять пропорции", "⌘0", on(has_window, ShellClickAction::EqualizeSpaceLayout)));
+                rows.push(item(
+                    "Выровнять пропорции",
+                    "⌘0",
+                    on(has_window, ShellClickAction::EqualizeSpaceLayout),
+                ));
             } else {
                 rows.push(Separator);
                 for (label, step) in crate::tiling::menu_steps().into_iter().skip(1) {
-                    rows.push(item(label, "", on(has_window, ShellClickAction::TileFocused(step))));
+                    rows.push(item(
+                        label,
+                        "",
+                        on(has_window, ShellClickAction::TileFocused(step)),
+                    ));
                 }
             }
             rows.push(Separator);
@@ -1009,7 +1272,11 @@ pub(crate) fn menu_rows(menu: TopMenu, ctx: &MenuContext) -> Vec<MenuRow> {
             if !ctx.windows.is_empty() {
                 rows.push(Separator);
                 for (id, title, focused, minimized) in &ctx.windows {
-                    let label = if *minimized { format!("{title} (свёрнуто)") } else { title.clone() };
+                    let label = if *minimized {
+                        format!("{title} (свёрнуто)")
+                    } else {
+                        title.clone()
+                    };
                     rows.push(MenuRow::Item {
                         label,
                         shortcut: String::new(),
@@ -1021,14 +1288,26 @@ pub(crate) fn menu_rows(menu: TopMenu, ctx: &MenuContext) -> Vec<MenuRow> {
                 }
             }
             rows.push(Separator);
-            rows.push(item("Закрыть окно", "⌘W", on(has_window, ShellClickAction::CloseFocused)));
+            rows.push(item(
+                "Закрыть окно",
+                "⌘W",
+                on(has_window, ShellClickAction::CloseFocused),
+            ));
             rows
         }
         TopMenu::Help => vec![
             item("Поиск по меню…", "⌘/", Some(ShellClickAction::OpenMenuHud)),
             Separator,
-            item("Горячие клавиши Пёрышка", "⇧⌘/", Some(ShellClickAction::ShowShortcuts)),
-            item("Об этом компьютере", "", builtin(BuiltinWindowKind::AboutFeather, "Об этом компьютере")),
+            item(
+                "Горячие клавиши Пёрышка",
+                "⇧⌘/",
+                Some(ShellClickAction::ShowShortcuts),
+            ),
+            item(
+                "Об этом компьютере",
+                "",
+                builtin(BuiltinWindowKind::AboutFeather, "Об этом компьютере"),
+            ),
         ],
     }
 }
@@ -1050,9 +1329,13 @@ pub struct MacShell {
     pub wallpaper_prefs: crate::wallpaper::Prefs,
     /// Small copy of the applied wallpaper and facts about it, for the settings
     pub wallpaper_preview: crate::wallpaper::Preview,
-    pub wallpaper_texture: Option<smithay::backend::renderer::element::texture::TextureBuffer<smithay::backend::renderer::gles::GlesTexture>>,
-    pub wallpaper_texture_size:(i32,i32),
-    wallpaper_pending: Option<(Vec<u8>,(i32,i32))>,
+    pub wallpaper_texture: Option<
+        smithay::backend::renderer::element::texture::TextureBuffer<
+            smithay::backend::renderer::gles::GlesTexture,
+        >,
+    >,
+    pub wallpaper_texture_size: (i32, i32),
+    wallpaper_pending: Option<(Vec<u8>, (i32, i32))>,
     pub wallpaper_dirty: bool,
     cc_backdrop: Option<CcBackdrop>,
     cc_backdrop_requested: bool,
@@ -1072,7 +1355,12 @@ pub struct MacShell {
     pub input_sources: Vec<crate::settings::InputSource>,
     pub input_selected: usize,
     input_shortcut: &'static str,
-    tray_menu: Option<(String,u64,f32,Option<std::sync::Arc<crate::appmenu::MenuNode>>)>,
+    tray_menu: Option<(
+        String,
+        u64,
+        f32,
+        Option<std::sync::Arc<crate::appmenu::MenuNode>>,
+    )>,
 
     pub dock_buffer: MemoryRenderBuffer,
     pub dock_buf_w: i32,
@@ -1093,7 +1381,12 @@ pub struct MacShell {
     /// Glass capsules inside `dock_buffer` in local Dock logical coords: `(rect, radius)`
     pub dock_glass: Vec<(R, f32)>,
     /// Their textures, kept while the pointer is over the Dock (see `upload_dock_icons`)
-    pub dock_icon_textures: std::collections::HashMap<crate::icons::IconKey, smithay::backend::renderer::element::texture::TextureBuffer<smithay::backend::renderer::gles::GlesTexture>>,
+    pub dock_icon_textures: std::collections::HashMap<
+        crate::icons::IconKey,
+        smithay::backend::renderer::element::texture::TextureBuffer<
+            smithay::backend::renderer::gles::GlesTexture,
+        >,
+    >,
     dock_icon_uploads: Vec<(crate::icons::IconKey, tiny_skia::Pixmap)>,
     /// A texture upload failed: magnified icons are resampled on the CPU from then on
     dock_gpu_failed: bool,
@@ -1240,25 +1533,34 @@ pub struct MacShell {
 
 impl MacShell {
     pub fn new(logical_w: i32, logical_h: i32) -> Self {
-        let w = logical_w.max(640);
-        let h = logical_h.max(480);
+        let w = logical_w.max(1);
+        let h = logical_h.max(1);
 
         let mut shell = Self {
             screen_w: w,
             screen_h: h,
             theme: WallpaperTheme::for_appearance(appearance()),
-            wallpaper_image:None,applied_wallpaper_image:None,wallpaper_prefs:Default::default(),wallpaper_preview:Default::default(),wallpaper_texture:None,wallpaper_texture_size:(1,1),wallpaper_pending:None,
+            wallpaper_image: None,
+            applied_wallpaper_image: None,
+            wallpaper_prefs: Default::default(),
+            wallpaper_preview: Default::default(),
+            wallpaper_texture: None,
+            wallpaper_texture_size: (1, 1),
+            wallpaper_pending: None,
             wallpaper_dirty: true,
             cc_backdrop: None,
             cc_backdrop_requested: false,
             topbar_buffer: new_buffer(to_phys(w), to_phys(TOP_BAR_HEIGHT)),
             topbar_dirty: true,
-            topbar_hits: Vec::new(),status_hover:None,
+            topbar_hits: Vec::new(),
+            status_hover: None,
             tray_items: Vec::new(),
             tray_tile_cache: std::collections::HashMap::new(),
             larvis: None,
             topbar_hidden: false,
-            input_sources: crate::settings::Keyboard::default().sources(),input_selected:0,input_shortcut:"Alt + Shift",
+            input_sources: crate::settings::Keyboard::default().sources(),
+            input_selected: 0,
+            input_shortcut: "Alt + Shift",
             tray_menu: None,
             dock_buffer: new_buffer(to_phys(w), to_phys(dock_buf_height())),
             dock_buf_w: w,
@@ -1421,10 +1723,16 @@ impl MacShell {
     /// Re-evaluates the schedule for `minute` (after midnight); true when the effective
     /// state may have changed
     pub fn update_dnd_schedule(&mut self, minute: u16) -> bool {
-        let inside = self.dnd_schedule.is_some_and(|(from, to)| in_window(minute, from, to));
-        if inside == self.dnd_in_window { return false; }
+        let inside = self
+            .dnd_schedule
+            .is_some_and(|(from, to)| in_window(minute, from, to));
+        if inside == self.dnd_in_window {
+            return false;
+        }
         self.dnd_in_window = inside;
-        if !inside { self.dnd_skipped = false; }
+        if !inside {
+            self.dnd_skipped = false;
+        }
         self.topbar_dirty = true;
         self.overlay_dirty = true;
         true
@@ -1459,18 +1767,29 @@ impl MacShell {
         let app = [n.desktop_entry.as_str(), n.app_name.as_str()]
             .into_iter()
             .filter(|s| !s.is_empty())
-            .find_map(|s| registry.app_for_app_id(s).or_else(|| registry.app_for_app_id(&s.to_lowercase())))
+            .find_map(|s| {
+                registry
+                    .app_for_app_id(s)
+                    .or_else(|| registry.app_for_app_id(&s.to_lowercase()))
+            })
             .map(|i| &registry.apps[i]);
         let label = app.map_or_else(|| n.app_name.clone(), |a| a.name.clone());
         let delivery = self.app_delivery(&n, &label);
         let icon = if !n.app_icon.is_empty() {
-            Some(AppIcon { kind: crate::apps::IconKind::GenericApp, name: Some(n.app_icon.clone()) })
+            Some(AppIcon {
+                kind: crate::apps::IconKind::GenericApp,
+                name: Some(n.app_icon.clone()),
+            })
         } else {
             app.map(AppIcon::of)
         };
         let toast = NotificationToast {
             id: n.id,
-            title: if n.summary.is_empty() { n.app_name.clone() } else { n.summary },
+            title: if n.summary.is_empty() {
+                n.app_name.clone()
+            } else {
+                n.summary
+            },
             body: n.body,
             icon,
             app_label: label,
@@ -1502,7 +1821,9 @@ impl MacShell {
             self.overlay_dirty = true;
             return;
         }
-        let quiet = self.dnd_active() || self.center_open || delivery == crate::notifications::Delivery::CenterOnly;
+        let quiet = self.dnd_active()
+            || self.center_open
+            || delivery == crate::notifications::Delivery::CenterOnly;
         // A sender's «В центре» route and the open center always admit critical banners;
         // «Не беспокоить» does only while «Срочные уведомления» is on.
         let urgent = n.critical && (self.dnd_urgent || !self.dnd_active());
@@ -1512,25 +1833,48 @@ impl MacShell {
         }
         // Only a new banner chimes: updates (replaces_id) and silent routes do not
         if let Some(sound) = n.sound.filter(|_| self.notify_sounds && !n.replaces) {
-            self.notification_events.push(NotificationEvent::Sound(sound));
+            self.notification_events
+                .push(NotificationEvent::Sound(sound));
         }
         self.push_toast(toast);
     }
 
     /// The sender's setting; a new sender is remembered with the default
-    fn app_delivery(&mut self, n: &crate::notifications::Incoming, label: &str) -> crate::notifications::Delivery {
+    fn app_delivery(
+        &mut self,
+        n: &crate::notifications::Incoming,
+        label: &str,
+    ) -> crate::notifications::Delivery {
         use crate::notifications::{clean_field, AppPolicy, MAX_APPS};
-        let key = clean_field(if !n.desktop_entry.is_empty() { &n.desktop_entry } else if !n.app_name.is_empty() { &n.app_name } else { label });
-        if key.is_empty() { return Default::default(); }
-        let label = match clean_field(label) { l if l.is_empty() => key.clone(), l => l };
+        let key = clean_field(if !n.desktop_entry.is_empty() {
+            &n.desktop_entry
+        } else if !n.app_name.is_empty() {
+            &n.app_name
+        } else {
+            label
+        });
+        if key.is_empty() {
+            return Default::default();
+        }
+        let label = match clean_field(label) {
+            l if l.is_empty() => key.clone(),
+            l => l,
+        };
         match self.notify_apps.iter_mut().find(|a| a.key == key) {
             Some(a) => {
-                if a.label != label { a.label = label; self.notify_apps_changed = true; }
+                if a.label != label {
+                    a.label = label;
+                    self.notify_apps_changed = true;
+                }
                 a.delivery
             }
             None => {
                 if self.notify_apps.len() < MAX_APPS {
-                    self.notify_apps.push(AppPolicy { key, label, delivery: Default::default() });
+                    self.notify_apps.push(AppPolicy {
+                        key,
+                        label,
+                        delivery: Default::default(),
+                    });
                     self.notify_apps_changed = true;
                 }
                 Default::default()
@@ -1552,7 +1896,9 @@ impl MacShell {
             let old = self.history.pop().unwrap();
             self.toast_closed(old.id, crate::notifications::Reason::Expired);
         }
-        if self.center_open { self.overlay_dirty = true; }
+        if self.center_open {
+            self.overlay_dirty = true;
+        }
     }
 
     fn push_toast(&mut self, toast: NotificationToast) {
@@ -1568,7 +1914,8 @@ impl MacShell {
 
     fn toast_closed(&mut self, id: u32, reason: crate::notifications::Reason) {
         if id != 0 {
-            self.notification_events.push(NotificationEvent::Closed(id, reason));
+            self.notification_events
+                .push(NotificationEvent::Closed(id, reason));
         }
     }
 
@@ -1581,13 +1928,18 @@ impl MacShell {
 
     /// CloseNotification from the client: true when it was shown or kept in the center
     pub fn close_notification(&mut self, id: u32) -> bool {
-        if id == 0 { return false; }
+        if id == 0 {
+            return false;
+        }
         if let Some(i) = self.toasts.iter().position(|t| t.id == id) {
             self.remove_toast(i, crate::notifications::Reason::Closed);
             return true;
         }
         match self.history.iter().position(|t| t.id == id) {
-            Some(i) => { self.remove_history(i, crate::notifications::Reason::Closed); true }
+            Some(i) => {
+                self.remove_history(i, crate::notifications::Reason::Closed);
+                true
+            }
             None => false,
         }
     }
@@ -1607,7 +1959,9 @@ impl MacShell {
         self.calendar_offset = 0;
         if open {
             // Banners on screen join the center at once, like on macOS
-            for t in std::mem::take(&mut self.toasts).into_iter().rev() { self.to_history(t); }
+            for t in std::mem::take(&mut self.toasts).into_iter().rev() {
+                self.to_history(t);
+            }
             self.toast_hover = None;
         }
         self.overlay_dirty = true;
@@ -1619,10 +1973,18 @@ impl MacShell {
         let mut seen: Vec<&str> = Vec::new();
         let mut rows = Vec::new();
         for (i, t) in self.history.iter().enumerate() {
-            if seen.contains(&t.app_label.as_str()) { continue; }
+            if seen.contains(&t.app_label.as_str()) {
+                continue;
+            }
             seen.push(&t.app_label);
             rows.push(CenterRow::Group(i));
-            rows.extend(self.history.iter().enumerate().filter(|(_, o)| o.app_label == t.app_label).map(|(j, _)| CenterRow::Card(j)));
+            rows.extend(
+                self.history
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, o)| o.app_label == t.app_label)
+                    .map(|(j, _)| CenterRow::Card(j)),
+            );
         }
         rows
     }
@@ -1630,19 +1992,32 @@ impl MacShell {
     /// Panel, visible rows with their rectangles and the «clear all» target. Rows scroll
     /// whole, so nothing needs clipping; `center_first` is the first shown row.
     fn calendar_rect(&self) -> R {
-        R::new(self.screen_w as f32 - TOAST_W - 10.0, TOP_BAR_HEIGHT as f32 + 8.0, TOAST_W, CALENDAR_H)
+        R::new(
+            self.screen_w as f32 - TOAST_W - 10.0,
+            TOP_BAR_HEIGHT as f32 + 8.0,
+            TOAST_W,
+            CALENDAR_H,
+        )
     }
 
     /// Shown month and today's day if it is in it
     fn calendar_month(&self) -> (i32, u32, Option<u32>) {
         let today = Local::now().date_naive();
         let (year, month) = shift_month(today.year(), today.month(), self.calendar_offset);
-        (year, month, (self.calendar_offset == 0).then(|| today.day()))
+        (
+            year,
+            month,
+            (self.calendar_offset == 0).then(|| today.day()),
+        )
     }
 
     /// ‹ › and the month title in the calendar card
     fn calendar_buttons(r: R) -> [(R, i32); 3] {
-        [(R::new(r.x + r.w - 64.0, r.y + 10.0, 26.0, 26.0), -1), (R::new(r.x + r.w - 36.0, r.y + 10.0, 26.0, 26.0), 1), (R::new(r.x + 8.0, r.y + 8.0, 180.0, 30.0), 0)]
+        [
+            (R::new(r.x + r.w - 64.0, r.y + 10.0, 26.0, 26.0), -1),
+            (R::new(r.x + r.w - 36.0, r.y + 10.0, 26.0, 26.0), 1),
+            (R::new(r.x + 8.0, r.y + 8.0, 180.0, 30.0), 0),
+        ]
     }
 
     fn center_layout(&self) -> (R, Vec<(R, CenterRow)>, Option<R>) {
@@ -1660,32 +2035,52 @@ impl MacShell {
                 CenterRow::Group(_) => CENTER_GROUP_H,
                 CenterRow::Card(i) => self.history[i].height(),
             };
-            if cy + h > y + max_h - 10.0 && !out.is_empty() { break; }
+            if cy + h > y + max_h - 10.0 && !out.is_empty() {
+                break;
+            }
             out.push((R::new(x + 8.0, cy, TOAST_W - 16.0, h), row));
-            cy += h + if matches!(row, CenterRow::Card(_)) { 8.0 } else { 0.0 };
+            cy += h + if matches!(row, CenterRow::Card(_)) {
+                8.0
+            } else {
+                0.0
+            };
         }
         let clear = R::new(x + TOAST_W - 112.0, y + 10.0, 100.0, 22.0);
         (R::new(x, y, TOAST_W, cy - y + 4.0), out, Some(clear))
     }
 
     fn center_at(&self, x: f32, y: f32) -> Option<CenterHit> {
-        if !self.center_open { return None; }
-        if let Some((_, delta)) = Self::calendar_buttons(self.calendar_rect()).into_iter().find(|(b, _)| b.contains(x, y)) {
+        if !self.center_open {
+            return None;
+        }
+        if let Some((_, delta)) = Self::calendar_buttons(self.calendar_rect())
+            .into_iter()
+            .find(|(b, _)| b.contains(x, y))
+        {
             return Some(CenterHit::Month(delta));
         }
         let (panel, rows, clear) = self.center_layout();
-        if clear.is_some_and(|c| c.contains(x, y)) { return Some(CenterHit::ClearAll); }
+        if clear.is_some_and(|c| c.contains(x, y)) {
+            return Some(CenterHit::ClearAll);
+        }
         for (r, row) in rows {
             match row {
                 CenterRow::Group(i) => {
-                    if R::new(r.x + r.w - 26.0, r.y + 2.0, 24.0, 22.0).contains(x, y) { return Some(CenterHit::ClearGroup(i)); }
+                    if R::new(r.x + r.w - 26.0, r.y + 2.0, 24.0, 22.0).contains(x, y) {
+                        return Some(CenterHit::ClearGroup(i));
+                    }
                 }
                 CenterRow::Card(i) => {
-                    if self.center_hover.is_some_and(|h| matches!(h, CenterHit::Card(j, _) if j == i)) && Self::toast_close_rect(r).contains(x, y) {
+                    if self
+                        .center_hover
+                        .is_some_and(|h| matches!(h, CenterHit::Card(j, _) if j == i))
+                        && Self::toast_close_rect(r).contains(x, y)
+                    {
                         return Some(CenterHit::Card(i, ToastPart::Close));
                     }
                     if r.contains(x, y) {
-                        let part = Self::toast_button_rects(&self.history[i], r).into_iter()
+                        let part = Self::toast_button_rects(&self.history[i], r)
+                            .into_iter()
                             .find(|(_, b)| b.contains(x, y))
                             .map_or(ToastPart::Body, |(a, _)| ToastPart::Action(a));
                         return Some(CenterHit::Card(i, part));
@@ -1699,9 +2094,15 @@ impl MacShell {
 
     /// Wheel over the open center: one row per notch
     pub fn scroll_center(&mut self, px: f32, py: f32, delta: f64) -> bool {
-        if !self.center_open || delta == 0.0 || !self.center_layout().0.contains(px, py) { return false; }
+        if !self.center_open || delta == 0.0 || !self.center_layout().0.contains(px, py) {
+            return false;
+        }
         let total = self.center_rows().len();
-        let next = if delta > 0.0 { (self.center_first + 1).min(total.saturating_sub(1)) } else { self.center_first.saturating_sub(1) };
+        let next = if delta > 0.0 {
+            (self.center_first + 1).min(total.saturating_sub(1))
+        } else {
+            self.center_first.saturating_sub(1)
+        };
         if next != self.center_first {
             self.center_first = next;
             self.center_hover = None;
@@ -1714,30 +2115,47 @@ impl MacShell {
         use crate::notifications::Reason;
         match hit {
             CenterHit::Month(delta) => {
-                self.calendar_offset = if delta == 0 { 0 } else { self.calendar_offset + delta };
+                self.calendar_offset = if delta == 0 {
+                    0
+                } else {
+                    self.calendar_offset + delta
+                };
                 self.overlay_dirty = true;
                 return;
             }
             CenterHit::ClearAll => {
-                for t in std::mem::take(&mut self.history) { self.toast_closed(t.id, Reason::Dismissed); }
+                for t in std::mem::take(&mut self.history) {
+                    self.toast_closed(t.id, Reason::Dismissed);
+                }
             }
             CenterHit::ClearGroup(i) => {
                 let app = self.history[i].app_label.clone();
-                let (gone, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.history).into_iter().partition(|t| t.app_label == app);
+                let (gone, keep): (Vec<_>, Vec<_>) = std::mem::take(&mut self.history)
+                    .into_iter()
+                    .partition(|t| t.app_label == app);
                 self.history = keep;
-                for t in gone { self.toast_closed(t.id, Reason::Dismissed); }
+                for t in gone {
+                    self.toast_closed(t.id, Reason::Dismissed);
+                }
             }
             CenterHit::Card(i, part) => {
                 let t = &self.history[i];
                 let key = match part {
                     ToastPart::Close => None,
-                    ToastPart::Body => t.actions.iter().any(|(k, _)| k == "default").then(|| "default".to_string()),
+                    ToastPart::Body => t
+                        .actions
+                        .iter()
+                        .any(|(k, _)| k == "default")
+                        .then(|| "default".to_string()),
                     ToastPart::Action(a) => Some(t.actions[a].0.clone()),
                 };
                 let resident = t.resident;
                 if let Some(key) = key {
-                    self.notification_events.push(NotificationEvent::Invoked(t.id, key));
-                    if resident { return; }
+                    self.notification_events
+                        .push(NotificationEvent::Invoked(t.id, key));
+                    if resident {
+                        return;
+                    }
                     // The app comes forward: the center gets out of the way
                     self.remove_history(i, Reason::Dismissed);
                     self.close_menus();
@@ -1754,7 +2172,9 @@ impl MacShell {
 
     /// Everything must be redrawn (appearance, wallpaper or scale changed)
     pub fn invalidate_all(&mut self) {
-        if let Some(worker) = &self.raster { worker.invalidate(); }
+        if let Some(worker) = &self.raster {
+            worker.invalidate();
+        }
         self.launchpad_bg_key = None;
         self.launchpad_bg_requested = None;
         self.cc_backdrop = None;
@@ -1791,8 +2211,8 @@ impl MacShell {
     }
 
     pub fn reallocate_buffers(&mut self, logical_w: i32, logical_h: i32) {
-        let w = logical_w.max(640);
-        let h = logical_h.max(480);
+        let w = logical_w.max(1);
+        let h = logical_h.max(1);
         self.screen_w = w;
         self.screen_h = h;
         self.topbar_buffer = new_buffer(to_phys(w), to_phys(TOP_BAR_HEIGHT));
@@ -1847,7 +2267,9 @@ impl MacShell {
             self.last_clock_str = clock;
             self.topbar_dirty = true;
             // «N мин назад» in the open center follows the minute
-            if self.center_open && !self.history.is_empty() { self.overlay_dirty = true; }
+            if self.center_open && !self.history.is_empty() {
+                self.overlay_dirty = true;
+            }
         }
         if self.last_rss_check.elapsed() >= Duration::from_secs(3) {
             self.last_rss_check = Instant::now();
@@ -1892,13 +2314,19 @@ impl MacShell {
         }
         match self.bar_profile {
             Some(profile) => BarColors::from_profile(profile),
-            None => BarColors::for_background(self.bar_on_dark.unwrap_or(appearance() == Appearance::Dark)),
+            None => BarColors::for_background(
+                self.bar_on_dark.unwrap_or(appearance() == Appearance::Dark),
+            ),
         }
     }
 
     /// Middle of the menu bar's cup, for end-to-end checks
     pub fn caffeine_center(&self) -> (f32, f32) {
-        let (a, b) = self.topbar_hits.iter().find(|(_, _, h)| *h == TopbarItem::Caffeine).map_or((0.0, 0.0), |(a, b, _)| (*a, *b));
+        let (a, b) = self
+            .topbar_hits
+            .iter()
+            .find(|(_, _, h)| *h == TopbarItem::Caffeine)
+            .map_or((0.0, 0.0), |(a, b, _)| (*a, *b));
         ((a + b) * 0.5, TOP_BAR_HEIGHT as f32 * 0.5)
     }
 
@@ -1937,7 +2365,13 @@ impl MacShell {
         self.spotlight_scroll = self.spotlight_scroll.min(total - vis);
     }
 
-    pub fn scroll_spotlight(&mut self, px: f32, py: f32, delta: f64, registry: &AppRegistry) -> bool {
+    pub fn scroll_spotlight(
+        &mut self,
+        px: f32,
+        py: f32,
+        delta: f64,
+        registry: &AppRegistry,
+    ) -> bool {
         if !self.spotlight_open || self.spotlight_mode == SpotlightMode::Emoji {
             return false;
         }
@@ -1952,8 +2386,15 @@ impl MacShell {
         if total <= vis {
             return true;
         }
-        let step = if delta > 0.0 { 1isize } else if delta < 0.0 { -1isize } else { 0 };
-        let next = (self.spotlight_scroll as isize + step).clamp(0, (total - vis) as isize) as usize;
+        let step = if delta > 0.0 {
+            1isize
+        } else if delta < 0.0 {
+            -1isize
+        } else {
+            0
+        };
+        let next =
+            (self.spotlight_scroll as isize + step).clamp(0, (total - vis) as isize) as usize;
         if next != self.spotlight_scroll {
             self.spotlight_scroll = next;
             self.spotlight_selected = self.spotlight_selected.clamp(next, next + vis - 1);
@@ -1971,7 +2412,11 @@ impl MacShell {
 
     /// Something opened by hand is up, as opposed to a passing banner
     pub fn has_open_panel(&self) -> bool {
-        self.spotlight_open || self.control_center_open || self.open_menu.is_some() || self.center_open || self.dock_menu.is_some()
+        self.spotlight_open
+            || self.control_center_open
+            || self.open_menu.is_some()
+            || self.center_open
+            || self.dock_menu.is_some()
     }
 
     pub fn any_menu_open(&self) -> bool {
@@ -1989,7 +2434,7 @@ impl MacShell {
     }
 
     pub fn close_menus(&mut self) {
-        self.tray_menu=None;
+        self.tray_menu = None;
         if self.dock_menu.take().is_some() {
             self.overlay_dirty = true;
         }
@@ -2017,15 +2462,26 @@ impl MacShell {
 
     pub fn set_dock_items(&mut self, items: Vec<DockItem>) {
         if items != self.dock_items {
-            let layout_changed = !items.iter().map(|i| i.target).eq(self.dock_items.iter().map(|i| i.target));
+            let layout_changed = !items
+                .iter()
+                .map(|i| i.target)
+                .eq(self.dock_items.iter().map(|i| i.target));
             if layout_changed && self.dock_anchor.is_none() {
                 self.dock_anchor = self.dock_cursor_x.and_then(|cx| {
-                    self.dock_slots.iter()
-                        .find(|s| cx >= s.x && cx < s.x + s.size && items.iter().any(|i| i.target == s.target))
+                    self.dock_slots
+                        .iter()
+                        .find(|s| {
+                            cx >= s.x
+                                && cx < s.x + s.size
+                                && items.iter().any(|i| i.target == s.target)
+                        })
                         .map(|s| (s.target, s.x + s.size * 0.5))
                 });
             }
-            if self.dock_anchor.is_some_and(|(target, _)| !items.iter().any(|i| i.target == target)) {
+            if self
+                .dock_anchor
+                .is_some_and(|(target, _)| !items.iter().any(|i| i.target == target))
+            {
                 self.dock_anchor = None;
             }
             self.dock_items = items;
@@ -2042,20 +2498,27 @@ impl MacShell {
 
     pub fn anchor_dock_target(&mut self, target: DockTarget) {
         if self.dock_cursor_x.is_some() {
-            self.dock_anchor = self.dock_slots.iter().find(|s|s.target==target)
-                .map(|s|(target,s.x+s.size*0.5));
+            self.dock_anchor = self
+                .dock_slots
+                .iter()
+                .find(|s| s.target == target)
+                .map(|s| (target, s.x + s.size * 0.5));
         }
     }
 
     fn dock_menu_rect(&self, anchor: R, w: f32, h: f32) -> R {
         use crate::theme::DockEdge::*;
         // Opens away from the screen edge, like macOS
-        let side_y = (anchor.y + anchor.h * 0.5 - h * 0.5).clamp(TOP_BAR_HEIGHT as f32 + 4.0, (self.screen_h as f32 - h - 6.0).max(TOP_BAR_HEIGHT as f32 + 4.0));
+        let side_y = (anchor.y + anchor.h * 0.5 - h * 0.5).clamp(
+            TOP_BAR_HEIGHT as f32 + 4.0,
+            (self.screen_h as f32 - h - 6.0).max(TOP_BAR_HEIGHT as f32 + 4.0),
+        );
         match crate::theme::dock_edge() {
             Bottom => {
-                let x = (anchor.x + anchor.w * 0.5 - w * 0.5).clamp(6.0, (self.screen_w as f32 - w - 6.0).max(6.0));
+                let x = (anchor.x + anchor.w * 0.5 - w * 0.5)
+                    .clamp(6.0, (self.screen_w as f32 - w - 6.0).max(6.0));
                 let y = (anchor.y - h - 10.0).max(TOP_BAR_HEIGHT as f32 + 4.0);
-                R::new(x,y,w,h)
+                R::new(x, y, w, h)
             }
             Left => R::new(anchor.x + anchor.w + 10.0, side_y, w, h),
             Right => R::new(anchor.x - w - 10.0, side_y, w, h),
@@ -2063,14 +2526,18 @@ impl MacShell {
     }
 
     fn update_dock_menu_anchor(&mut self) {
-        let Some(menu) = self.dock_menu.as_ref().filter(|m|m.follow_dock) else {return};
-        let Some((x,y,size)) = self.dock_slot_global(menu.target) else {return};
-        let rect = self.dock_menu_rect(R::new(x,y,size,size),menu.rect.w,menu.rect.h);
+        let Some(menu) = self.dock_menu.as_ref().filter(|m| m.follow_dock) else {
+            return;
+        };
+        let Some((x, y, size)) = self.dock_slot_global(menu.target) else {
+            return;
+        };
+        let rect = self.dock_menu_rect(R::new(x, y, size, size), menu.rect.w, menu.rect.h);
         if rect != menu.rect {
-            let menu=self.dock_menu.as_mut().unwrap();
-            menu.rect=rect;
-            menu.hovered=None;
-            self.overlay_dirty=true;
+            let menu = self.dock_menu.as_mut().unwrap();
+            menu.rect = rect;
+            menu.hovered = None;
+            self.overlay_dirty = true;
         }
     }
 
@@ -2097,7 +2564,12 @@ impl MacShell {
             let b = self.dock_map().rect(R::new(s.x, s.y, s.size, s.size));
             return R::new(b.x + ox, b.y + oy, b.w, b.h);
         }
-        R::new(self.screen_w as f32 * 0.5 - 24.0, self.screen_h as f32 - 64.0, 48.0, 48.0)
+        R::new(
+            self.screen_w as f32 * 0.5 - 24.0,
+            self.screen_h as f32 - 64.0,
+            48.0,
+            48.0,
+        )
     }
 
     /// Crop cached transparent margins before GPU animation, limiting output damage.
@@ -2116,12 +2588,18 @@ impl MacShell {
 
     /// Identity and pivot of the modal overlay. Hover/query changes do not restart motion.
     pub fn animation_overlay(&self) -> Option<(OverlayKind, R)> {
-        if let Some(m) = self.open_menu { return Some((OverlayKind::Menu(m), self.menu_rect(m))); }
-        if self.control_center_open { return Some((OverlayKind::ControlCenter, self.cc_live().0)); }
+        if let Some(m) = self.open_menu {
+            return Some((OverlayKind::Menu(m), self.menu_rect(m)));
+        }
+        if self.control_center_open {
+            return Some((OverlayKind::ControlCenter, self.cc_live().0));
+        }
         if self.spotlight_open {
             return Some((OverlayKind::Spotlight, self.spotlight_bar_rect()));
         }
-        self.dock_menu.as_ref().map(|m| (OverlayKind::DockMenu, m.rect))
+        self.dock_menu
+            .as_ref()
+            .map(|m| (OverlayKind::DockMenu, m.rect))
     }
 
     /// Dock icon under a global point
@@ -2130,7 +2608,12 @@ impl MacShell {
         self.dock_slots
             .iter()
             .find(|s| R::new(s.x, s.y, s.size, s.size).contains(lx, ly))
-            .map(|s| (s.target, self.dock_global_rect(R::new(s.x, s.y, s.size, s.size))))
+            .map(|s| {
+                (
+                    s.target,
+                    self.dock_global_rect(R::new(s.x, s.y, s.size, s.size)),
+                )
+            })
     }
 
     /// The visible Dock background, without the wider app drop margin.
@@ -2160,7 +2643,9 @@ impl MacShell {
     /// Running apps become pinned only when deliberately moved into the pinned section.
     pub fn dock_in_pinned_section(&self, px: f64, py: f64) -> bool {
         let (lx, _) = self.dock_local(px, py);
-        self.dock_slots.iter().zip(&self.dock_items)
+        self.dock_slots
+            .iter()
+            .zip(&self.dock_items)
             .filter(|(_, item)| item.pinned)
             .next_back()
             .is_some_and(|(slot, _)| lx <= slot.x + slot.size + self.dock_slot_gap * 0.5)
@@ -2192,8 +2677,14 @@ impl MacShell {
 
     /// Separator indices (before first minimized window and/or before Trash)
     fn dock_separator_boundaries(&self) -> Vec<usize> {
-        let first_min = self.dock_items.iter().position(|i| matches!(i.target, DockTarget::Minimized(_)));
-        let trash_at = self.dock_items.iter().position(|i| i.target == DockTarget::Trash);
+        let first_min = self
+            .dock_items
+            .iter()
+            .position(|i| matches!(i.target, DockTarget::Minimized(_)));
+        let trash_at = self
+            .dock_items
+            .iter()
+            .position(|i| i.target == DockTarget::Trash);
         let mut boundaries: Vec<usize> = Vec::with_capacity(2);
         if let Some(start) = first_min.or(trash_at).filter(|&s| s > 0) {
             boundaries.push(start);
@@ -2226,14 +2717,20 @@ impl MacShell {
         dock_icon() * self.dock_fit_scale()
     }
 
-    pub fn open_dock_menu(&mut self, target: DockTarget, anchor: R, items: Vec<(String, DockMenuAction)>, fonts: &mut FontSystem) {
+    pub fn open_dock_menu(
+        &mut self,
+        target: DockTarget,
+        anchor: R,
+        items: Vec<(String, DockMenuAction)>,
+        fonts: &mut FontSystem,
+    ) {
         let w = items
             .iter()
             .map(|(l, _)| fonts.measure_text(l, 13.0, false))
             .fold(140.0f32, f32::max)
             + 28.0;
         let h = MENU_PAD * 2.0 + items.len() as f32 * MENU_ITEM_H;
-        let rect = self.dock_menu_rect(anchor,w,h);
+        let rect = self.dock_menu_rect(anchor, w, h);
         self.close_menus();
         self.dock_menu = Some(DockMenu {
             target,
@@ -2246,13 +2743,33 @@ impl MacShell {
     }
 
     /// Context menu at the pointer (desktop), drawn like the Dock menu
-    pub fn open_context_menu(&mut self, items: Vec<(String, DockMenuAction)>, x: f32, y: f32, fonts: &mut FontSystem) {
-        let w = items.iter().map(|(l, _)| fonts.measure_text(l, 13.0, false)).fold(160.0f32, f32::max) + 28.0;
+    pub fn open_context_menu(
+        &mut self,
+        items: Vec<(String, DockMenuAction)>,
+        x: f32,
+        y: f32,
+        fonts: &mut FontSystem,
+    ) {
+        let w = items
+            .iter()
+            .map(|(l, _)| fonts.measure_text(l, 13.0, false))
+            .fold(160.0f32, f32::max)
+            + 28.0;
         let h = MENU_PAD * 2.0 + items.len() as f32 * MENU_ITEM_H;
         let x = x.min(self.screen_w as f32 - w - 6.0).max(6.0);
-        let y = if y + h > self.screen_h as f32 - 6.0 { (y - h).max(TOP_BAR_HEIGHT as f32 + 4.0) } else { y };
+        let y = if y + h > self.screen_h as f32 - 6.0 {
+            (y - h).max(TOP_BAR_HEIGHT as f32 + 4.0)
+        } else {
+            y
+        };
         self.close_menus();
-        self.dock_menu = Some(DockMenu { target: DockTarget::Window(0), follow_dock: false, items, rect: R::new(x, y, w, h), hovered: None });
+        self.dock_menu = Some(DockMenu {
+            target: DockTarget::Window(0),
+            follow_dock: false,
+            items,
+            rect: R::new(x, y, w, h),
+            hovered: None,
+        });
         self.overlay_dirty = true;
     }
 
@@ -2261,13 +2778,15 @@ impl MacShell {
         self.raster = Some(worker);
     }
 
-    pub fn install_controls(&mut self, update:crate::controls::Update) -> bool {
+    pub fn install_controls(&mut self, update: crate::controls::Update) -> bool {
         match update {
             crate::controls::Update::Wifi(wifi) => {
-                if self.cc.wifi==wifi {return false;}
-                self.wifi_enabled=wifi.available&&wifi.enabled&&wifi.hardware;
-                self.cc.wifi=wifi;
-                self.topbar_dirty=true;
+                if self.cc.wifi == wifi {
+                    return false;
+                }
+                self.wifi_enabled = wifi.available && wifi.enabled && wifi.hardware;
+                self.cc.wifi = wifi;
+                self.topbar_dirty = true;
             }
             crate::controls::Update::Bluetooth(bluetooth) => {
                 if self.cc.bluetooth == bluetooth {
@@ -2281,13 +2800,15 @@ impl MacShell {
                 self.topbar_dirty |= muted != self.sound_muted();
             }
             crate::controls::Update::Audio(audio) => {
-                if self.cc.audio==audio {return false;}
+                if self.cc.audio == audio {
+                    return false;
+                }
                 let muted = self.sound_muted();
-                self.cc.audio=audio;
+                self.cc.audio = audio;
                 self.cc.audio_updated();
                 self.topbar_dirty |= muted != self.sound_muted();
             }
-            crate::controls::Update::Error(title,error) => {
+            crate::controls::Update::Error(title, error) => {
                 if self.control_center_open {
                     self.cc.open(match title {
                         "Звук" => crate::control_panel::Page::Sound,
@@ -2298,28 +2819,41 @@ impl MacShell {
                 if title == "Bluetooth" {
                     self.cc.bluetooth.connecting = None;
                 }
-                self.cc.error=Some(error.clone());
-                if !self.control_center_open {self.notify(title,error);return true;}
+                self.cc.error = Some(error.clone());
+                if !self.control_center_open {
+                    self.notify(title, error);
+                    return true;
+                }
             }
         }
-        if self.control_center_open {self.overlay_dirty=true;}
-        self.control_center_open||self.topbar_dirty
+        if self.control_center_open {
+            self.overlay_dirty = true;
+        }
+        self.control_center_open || self.topbar_dirty
     }
 
     /// Install a CPU-only result. No rasterization, file lookup, or GPU access here.
     pub fn install_asset(&mut self, asset: crate::raster::Asset) -> bool {
         match asset {
-            crate::raster::Asset::Settings(_,_)=>return false,
+            crate::raster::Asset::Settings(_, _) => return false,
             crate::raster::Asset::Retry => {}
             crate::raster::Asset::Reclaimed => return false,
             crate::raster::Asset::CcBackdrop(backdrop) => {
                 self.cc_backdrop = Some(backdrop);
                 self.cc_backdrop_requested = false;
-                if !self.control_center_open { return false; }
+                if !self.control_center_open {
+                    return false;
+                }
                 self.overlay_dirty = true;
             }
-            crate::raster::Asset::WallpaperError(_)=>return false,
-            crate::raster::Asset::Wallpaper { pixels,size,image, glass, mut preview } => {
+            crate::raster::Asset::WallpaperError(_) => return false,
+            crate::raster::Asset::Wallpaper {
+                pixels,
+                size,
+                image,
+                glass,
+                mut preview,
+            } => {
                 let (w, h) = (glass.width(), glass.height());
                 // Measure the real undarkened screen preview when available so Dark mode's
                 // 0.8× frosted-glass multiplier never tricks a bright sky (e.g. Mountain Lake)
@@ -2334,32 +2868,58 @@ impl MacShell {
                     self.bar_on_dark = Some(dark);
                     self.topbar_dirty = true;
                 }
-                self.applied_wallpaper_image=image;
-                self.wallpaper_pending=Some((pixels,size));
-                crate::theme::set_glass_background(Some((std::rc::Rc::new(glass), self.screen_w as f32 / w as f32, self.screen_h as f32 / h as f32)));
+                self.applied_wallpaper_image = image;
+                self.wallpaper_pending = Some((pixels, size));
+                crate::theme::set_glass_background(Some((
+                    std::rc::Rc::new(glass),
+                    self.screen_w as f32 / w as f32,
+                    self.screen_h as f32 / h as f32,
+                )));
                 self.launchpad_bg_key = None;
                 self.launchpad_bg_requested = None;
                 self.cc_backdrop = None;
                 self.cc_backdrop_requested = false;
-                self.dock_painted.clear(); self.overlay_painted.clear(); self.toast_painted.clear();
-                self.mission_title_cached = None; self.mission_tiles_cached = None;
+                self.dock_painted.clear();
+                self.overlay_painted.clear();
+                self.toast_painted.clear();
+                self.mission_title_cached = None;
+                self.mission_tiles_cached = None;
                 self.tray_tile_cache.clear();
-                self.dock_dirty = true; self.overlay_dirty = true; self.switcher_dirty = true; self.ring_dirty = true;
+                self.dock_dirty = true;
+                self.overlay_dirty = true;
+                self.switcher_dirty = true;
+                self.ring_dirty = true;
             }
             crate::raster::Asset::Frosted(key, buffer) => {
                 self.launchpad_bg_requested = None;
-                if self.launchpad.is_none() && !self.scratch_backdrop { return false; }
+                if self.launchpad.is_none() && !self.scratch_backdrop {
+                    return false;
+                }
                 self.launchpad_bg_key = Some(key);
                 self.launchpad_bg = buffer;
             }
             crate::raster::Asset::Icon(key, pixmap) => {
-                if !self.tray_items.is_empty(){self.topbar_dirty=true;self.tray_tile_cache.clear();}
+                if !self.tray_items.is_empty() {
+                    self.topbar_dirty = true;
+                    self.tray_tile_cache.clear();
+                }
                 self.icons.install(key, pixmap);
-                self.dock_dirty = true; self.overlay_dirty = true; self.switcher_dirty = true; self.ring_dirty = true; self.ghost_dirty = true;
+                self.dock_dirty = true;
+                self.overlay_dirty = true;
+                self.switcher_dirty = true;
+                self.ring_dirty = true;
+                self.ghost_dirty = true;
             }
             crate::raster::Asset::DesktopTile(pixels) => return self.desktop.install(pixels),
-            crate::raster::Asset::Tile { ticket, app, buffer } => {
-                return self.launchpad.as_mut().is_some_and(|lp| lp.install_tile(&ticket, app, buffer));
+            crate::raster::Asset::Tile {
+                ticket,
+                app,
+                buffer,
+            } => {
+                return self
+                    .launchpad
+                    .as_mut()
+                    .is_some_and(|lp| lp.install_tile(&ticket, app, buffer));
             }
         }
         true
@@ -2367,10 +2927,19 @@ impl MacShell {
 
     pub fn ensure_launchpad_bg(&mut self) {
         self.raster_launchpad_open = true;
-        let (w, h) = ((to_phys(self.screen_w) / 8).max(8), (to_phys(self.screen_h) / 8).max(8));
+        let (w, h) = (
+            (to_phys(self.screen_w) / 8).max(8),
+            (to_phys(self.screen_h) / 8).max(8),
+        );
         let key = (self.theme, w, h, appearance() == Appearance::Dark);
-        if self.launchpad_bg_key == Some(key) || self.launchpad_bg_requested == Some(key) { return; }
-        if self.raster.as_ref().is_some_and(|worker| worker.submit(crate::raster::Job::Frosted(key))) {
+        if self.launchpad_bg_key == Some(key) || self.launchpad_bg_requested == Some(key) {
+            return;
+        }
+        if self
+            .raster
+            .as_ref()
+            .is_some_and(|worker| worker.submit(crate::raster::Job::Frosted(key)))
+        {
             self.launchpad_bg_requested = Some(key);
         }
     }
@@ -2389,7 +2958,11 @@ impl MacShell {
 
     pub fn reclaim_after_frame(&mut self) {
         if self.raster_reclaim_pending {
-            if self.raster.as_ref().is_some_and(|worker| worker.submit(crate::raster::Job::Reclaim)) {
+            if self
+                .raster
+                .as_ref()
+                .is_some_and(|worker| worker.submit(crate::raster::Job::Reclaim))
+            {
                 self.raster_reclaim_pending = false;
             }
         }
@@ -2412,7 +2985,9 @@ impl MacShell {
         let _ = ctx.draw(|buf| {
             buf.fill(0);
             if let Some(mut pm) = PixmapMut::from_bytes(buf, px as u32, px as u32) {
-                draw_any_icon(&mut pm, fonts, icons, &g.icon, &g.label, 0.0, 0.0, GHOST_SIZE);
+                draw_any_icon(
+                    &mut pm, fonts, icons, &g.icon, &g.label, 0.0, 0.0, GHOST_SIZE,
+                );
             }
             Result::<_, ()>::Ok(vec![Rectangle::from_size((px, px).into())])
         });
@@ -2421,31 +2996,69 @@ impl MacShell {
     /// Starts the launch bounce of app `app` if it has a Dock icon
     pub fn start_bounce(&mut self, app: usize, first_new_window: u64, fonts: &mut FontSystem) {
         let target = DockTarget::App(app);
-        let Some(item) = self.dock_items.iter().find(|i| i.target == target).cloned() else { return };
+        let Some(item) = self.dock_items.iter().find(|i| i.target == target).cloned() else {
+            return;
+        };
         let base_size = self.dock_base_icon().round().max(16.0);
         let px = to_phys(base_size as i32).max(1);
-        let Some(mut pm) = tiny_skia::Pixmap::new(px as u32, px as u32) else { return };
-        draw_any_icon(&mut pm.as_mut(), fonts, &mut self.icons, &item.icon, &item.label, 0.0, 0.0, base_size);
-        let buffer = MemoryRenderBuffer::from_slice(pm.data(), smithay::backend::allocator::Fourcc::Abgr8888, (px, px), 1, smithay::utils::Transform::Normal, None);
-        self.bounce = Some(Bounce { target, app, started: Instant::now(), first_new_window, finish_at: None, buffer, px });
+        let Some(mut pm) = tiny_skia::Pixmap::new(px as u32, px as u32) else {
+            return;
+        };
+        draw_any_icon(
+            &mut pm.as_mut(),
+            fonts,
+            &mut self.icons,
+            &item.icon,
+            &item.label,
+            0.0,
+            0.0,
+            base_size,
+        );
+        let buffer = MemoryRenderBuffer::from_slice(
+            pm.data(),
+            smithay::backend::allocator::Fourcc::Abgr8888,
+            (px, px),
+            1,
+            smithay::utils::Transform::Normal,
+            None,
+        );
+        self.bounce = Some(Bounce {
+            target,
+            app,
+            started: Instant::now(),
+            first_new_window,
+            finish_at: None,
+            buffer,
+            px,
+        });
         self.dock_dirty = true;
     }
 
     /// Global logical top-left and size of a Dock slot
     pub fn dock_slot_global(&self, target: DockTarget) -> Option<(f32, f32, f32)> {
-        self.dock_slots.iter().find(|s| s.target == target).map(|s| {
-            let r = self.dock_global_rect(R::new(s.x, s.y, s.size, s.size));
-            (r.x, r.y, s.size)
-        })
+        self.dock_slots
+            .iter()
+            .find(|s| s.target == target)
+            .map(|s| {
+                let r = self.dock_global_rect(R::new(s.x, s.y, s.size, s.size));
+                (r.x, r.y, s.size)
+            })
     }
 
     pub fn dock_map(&self) -> DockMap {
-        DockMap { edge: crate::theme::dock_edge(), depth: self.dock_buf_h as f32 }
+        DockMap {
+            edge: crate::theme::dock_edge(),
+            depth: self.dock_buf_h as f32,
+        }
     }
 
     /// Logical size of the Dock buffer on screen (a side Dock's is turned)
     pub fn dock_buffer_size(&self) -> (i32, i32) {
-        if crate::theme::dock_edge().vertical() { (self.dock_buf_h, self.dock_buf_w) } else { (self.dock_buf_w, self.dock_buf_h) }
+        if crate::theme::dock_edge().vertical() {
+            (self.dock_buf_h, self.dock_buf_w)
+        } else {
+            (self.dock_buf_w, self.dock_buf_h)
+        }
     }
 
     /// Top-left of the Dock buffer when shown
@@ -2453,9 +3066,15 @@ impl MacShell {
         use crate::theme::DockEdge::*;
         let (bw, bh) = self.dock_buffer_size();
         match crate::theme::dock_edge() {
-            Bottom => (((self.screen_w - bw) / 2) as f32, (self.screen_h - bh) as f32),
+            Bottom => (
+                ((self.screen_w - bw) / 2) as f32,
+                (self.screen_h - bh) as f32,
+            ),
             Left => (0.0, ((self.screen_h - bh) / 2) as f32),
-            Right => ((self.screen_w - bw) as f32, ((self.screen_h - bh) / 2) as f32),
+            Right => (
+                (self.screen_w - bw) as f32,
+                ((self.screen_h - bh) / 2) as f32,
+            ),
         }
     }
 
@@ -2524,54 +3143,145 @@ impl MacShell {
 
     fn rows_for_menu(&self, menu: TopMenu) -> Vec<MenuRow> {
         match menu {
-            TopMenu::Input=>{
-                let mut rows:Vec<_>=self.input_sources.iter().enumerate().map(|(i,s)|MenuRow::Item{label:s.label.into(),shortcut:String::new(),checked:i==self.input_selected,radio:false,submenu:None,action:Some(ShellClickAction::SystemSettings(crate::system_settings::Action::SelectSource(i)))}).collect();
+            TopMenu::Input => {
+                let mut rows: Vec<_> = self
+                    .input_sources
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| MenuRow::Item {
+                        label: s.label.into(),
+                        shortcut: String::new(),
+                        checked: i == self.input_selected,
+                        radio: false,
+                        submenu: None,
+                        action: Some(ShellClickAction::SystemSettings(
+                            crate::system_settings::Action::SelectSource(i),
+                        )),
+                    })
+                    .collect();
                 rows.push(MenuRow::Separator);
-                rows.push(item(&format!("Переключение: {}",self.input_shortcut),"",None));
-                rows.push(item("Настройки клавиатуры…","",Some(ShellClickAction::SystemSettings(crate::system_settings::Action::Page(crate::system_settings::Page::Keyboard)))));
+                rows.push(item(
+                    &format!("Переключение: {}", self.input_shortcut),
+                    "",
+                    None,
+                ));
+                rows.push(item(
+                    "Настройки клавиатуры…",
+                    "",
+                    Some(ShellClickAction::SystemSettings(
+                        crate::system_settings::Action::Page(
+                            crate::system_settings::Page::Keyboard,
+                        ),
+                    )),
+                ));
                 rows
             }
-            TopMenu::Client(id) | TopMenu::Tray(id) => self.native_menu_root(menu).and_then(|root| root.find(id))
+            TopMenu::Client(id) | TopMenu::Tray(id) => self
+                .native_menu_root(menu)
+                .and_then(|root| root.find(id))
                 .map(|node| {
                     let count = node.children.iter().filter(|n| n.visible).count();
                     let capacity = self.client_row_capacity();
-                    let offset = self.client_scroll.get(&id).copied().unwrap_or(0).min(count.saturating_sub(capacity));
+                    let offset = self
+                        .client_scroll
+                        .get(&id)
+                        .copied()
+                        .unwrap_or(0)
+                        .min(count.saturating_sub(capacity));
                     let mut rows = Vec::new();
-                    if offset > 0 { rows.push(item("↑", "", None)); }
-                    rows.extend(node.children.iter().filter(|n| n.visible).skip(offset).take(capacity).map(|n| {
-                    if n.separator { MenuRow::Separator } else { MenuRow::Item {
-                        label: n.label.clone(), shortcut: n.shortcut.clone(), checked: n.checked,
-                        radio: n.radio, submenu: n.submenu.then_some(n.id),
-                        action: n.enabled.then(||if matches!(menu,TopMenu::Tray(_)) {
-                            ShellClickAction::TrayMenu{generation:self.tray_menu.as_ref().map_or(0,|m|m.1),id:n.id}
-                        }else{ShellClickAction::AppMenuActivate { generation: self.client_generation, id: n.id }}),
-                    }}
-                    }));
-                    if offset + capacity < count { rows.push(item("↓", "", None)); }
-                    if rows.is_empty() { rows.push(item("Нет пунктов", "", None)); }
+                    if offset > 0 {
+                        rows.push(item("↑", "", None));
+                    }
+                    rows.extend(
+                        node.children
+                            .iter()
+                            .filter(|n| n.visible)
+                            .skip(offset)
+                            .take(capacity)
+                            .map(|n| {
+                                if n.separator {
+                                    MenuRow::Separator
+                                } else {
+                                    MenuRow::Item {
+                                        label: n.label.clone(),
+                                        shortcut: n.shortcut.clone(),
+                                        checked: n.checked,
+                                        radio: n.radio,
+                                        submenu: n.submenu.then_some(n.id),
+                                        action: n.enabled.then(|| {
+                                            if matches!(menu, TopMenu::Tray(_)) {
+                                                ShellClickAction::TrayMenu {
+                                                    generation: self
+                                                        .tray_menu
+                                                        .as_ref()
+                                                        .map_or(0, |m| m.1),
+                                                    id: n.id,
+                                                }
+                                            } else {
+                                                ShellClickAction::AppMenuActivate {
+                                                    generation: self.client_generation,
+                                                    id: n.id,
+                                                }
+                                            }
+                                        }),
+                                    }
+                                }
+                            }),
+                    );
+                    if offset + capacity < count {
+                        rows.push(item("↓", "", None));
+                    }
+                    if rows.is_empty() {
+                        rows.push(item("Нет пунктов", "", None));
+                    }
                     rows
-                }).unwrap_or_else(||if matches!(menu,TopMenu::Tray(_)){vec![item("Загрузка…","",None)]}else{Vec::new()}),
+                })
+                .unwrap_or_else(|| {
+                    if matches!(menu, TopMenu::Tray(_)) {
+                        vec![item("Загрузка…", "", None)]
+                    } else {
+                        Vec::new()
+                    }
+                }),
             _ => menu_rows(menu, &self.menu_ctx),
         }
     }
 
-    pub fn set_client_menu(&mut self, generation: u64, root: Option<std::sync::Arc<crate::appmenu::MenuNode>>) -> bool {
-        if self.client_generation == generation && self.client_menu == root { return false; }
+    pub fn set_client_menu(
+        &mut self,
+        generation: u64,
+        root: Option<std::sync::Arc<crate::appmenu::MenuNode>>,
+    ) -> bool {
+        if self.client_generation == generation && self.client_menu == root {
+            return false;
+        }
         if generation != self.client_generation || root.is_none() {
             self.client_scroll.clear();
-            if matches!(self.open_menu, Some(TopMenu::Client(_))) { self.close_menus(); }
+            if matches!(self.open_menu, Some(TopMenu::Client(_))) {
+                self.close_menus();
+            }
         }
         self.client_generation = generation;
         self.client_menu = root;
         if let Some(TopMenu::Client(id)) = self.open_menu {
-            let mut parent = self.client_menu.as_ref().and_then(|root| root.find(id))
+            let mut parent = self
+                .client_menu
+                .as_ref()
+                .and_then(|root| root.find(id))
                 .filter(|node| node.enabled && node.visible);
-            if parent.is_none() { self.close_menus(); }
-            else {
+            if parent.is_none() {
+                self.close_menus();
+            } else {
                 let mut valid = 0;
                 for id in &self.client_submenus {
-                    parent = parent.and_then(|node| node.children.iter().find(|child| child.id == *id && child.enabled && child.visible && child.submenu));
-                    if parent.is_none() { break; }
+                    parent = parent.and_then(|node| {
+                        node.children.iter().find(|child| {
+                            child.id == *id && child.enabled && child.visible && child.submenu
+                        })
+                    });
+                    if parent.is_none() {
+                        break;
+                    }
                     valid += 1;
                 }
                 self.client_submenus.truncate(valid);
@@ -2583,34 +3293,100 @@ impl MacShell {
     }
 
     pub fn client_open_ids(&self) -> Vec<i32> {
-        let Some(TopMenu::Client(id)) = self.open_menu else { return Vec::new() };
-        std::iter::once(id).chain(self.client_submenus.iter().copied()).collect()
+        let Some(TopMenu::Client(id)) = self.open_menu else {
+            return Vec::new();
+        };
+        std::iter::once(id)
+            .chain(self.client_submenus.iter().copied())
+            .collect()
     }
 
-    fn native_menu_root(&self,menu:TopMenu)->Option<&crate::appmenu::MenuNode>{
-        if matches!(menu,TopMenu::Tray(_)){self.tray_menu.as_ref()?.3.as_deref()}else{self.client_menu.as_deref()}
+    fn native_menu_root(&self, menu: TopMenu) -> Option<&crate::appmenu::MenuNode> {
+        if matches!(menu, TopMenu::Tray(_)) {
+            self.tray_menu.as_ref()?.3.as_deref()
+        } else {
+            self.client_menu.as_deref()
+        }
     }
-    pub fn set_input_sources(&mut self,sources:Vec<crate::settings::InputSource>,selected:usize,shortcut:&'static str){
-        self.input_sources=sources;self.input_selected=selected;self.input_shortcut=shortcut;
-        self.topbar_dirty=true;if self.open_menu==Some(TopMenu::Input){self.overlay_dirty=true;}
+    pub fn set_input_sources(
+        &mut self,
+        sources: Vec<crate::settings::InputSource>,
+        selected: usize,
+        shortcut: &'static str,
+    ) {
+        self.input_sources = sources;
+        self.input_selected = selected;
+        self.input_shortcut = shortcut;
+        self.topbar_dirty = true;
+        if self.open_menu == Some(TopMenu::Input) {
+            self.overlay_dirty = true;
+        }
     }
-    pub fn debug_input_hit(&self,x:f64)->bool{self.topbar_item_at(x as f32)==Some(TopbarItem::Layout)}
-    pub fn input_menu_key(&mut self,direction:i32)->Option<ShellClickAction>{
-        let rows=self.rows_for_menu(TopMenu::Input);
-        let enabled:Vec<_>=rows.iter().enumerate().filter_map(|(i,r)|matches!(r,MenuRow::Item{action:Some(_),..}).then_some(i)).collect();
-        if direction==0 {let action=self.menu_hovered.and_then(|i|rows.get(i)).and_then(|r|match r{MenuRow::Item{action,..}=>action.clone(),_=>None});if action.is_some(){self.close_menus();}return action;}
-        if enabled.is_empty(){return None;}
-        let current=self.menu_hovered.and_then(|i|enabled.iter().position(|n|*n==i));
-        let next=match current{Some(i)=>(i as i32+direction).rem_euclid(enabled.len() as i32) as usize,None=>if direction>0{0}else{enabled.len()-1}};
-        self.menu_hovered=Some(enabled[next]);self.overlay_dirty=true;None
+    pub fn debug_input_hit(&self, x: f64) -> bool {
+        self.topbar_item_at(x as f32) == Some(TopbarItem::Layout)
     }
-    pub fn tray_open_ids(&self)->Vec<i32>{
-        let Some(TopMenu::Tray(id))=self.open_menu else{return Vec::new()};
-        std::iter::once(id).chain(self.client_submenus.iter().copied()).collect()
+    pub fn input_menu_key(&mut self, direction: i32) -> Option<ShellClickAction> {
+        let rows = self.rows_for_menu(TopMenu::Input);
+        let enabled: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, r)| {
+                matches!(
+                    r,
+                    MenuRow::Item {
+                        action: Some(_),
+                        ..
+                    }
+                )
+                .then_some(i)
+            })
+            .collect();
+        if direction == 0 {
+            let action = self
+                .menu_hovered
+                .and_then(|i| rows.get(i))
+                .and_then(|r| match r {
+                    MenuRow::Item { action, .. } => action.clone(),
+                    _ => None,
+                });
+            if action.is_some() {
+                self.close_menus();
+            }
+            return action;
+        }
+        if enabled.is_empty() {
+            return None;
+        }
+        let current = self
+            .menu_hovered
+            .and_then(|i| enabled.iter().position(|n| *n == i));
+        let next = match current {
+            Some(i) => (i as i32 + direction).rem_euclid(enabled.len() as i32) as usize,
+            None => {
+                if direction > 0 {
+                    0
+                } else {
+                    enabled.len() - 1
+                }
+            }
+        };
+        self.menu_hovered = Some(enabled[next]);
+        self.overlay_dirty = true;
+        None
+    }
+    pub fn tray_open_ids(&self) -> Vec<i32> {
+        let Some(TopMenu::Tray(id)) = self.open_menu else {
+            return Vec::new();
+        };
+        std::iter::once(id)
+            .chain(self.client_submenus.iter().copied())
+            .collect()
     }
     /// Middle of Larvis's item in the menu bar, for checks
     pub fn larvis_item_x(&self) -> Option<f32> {
-        self.topbar_hits.iter().find_map(|&(x0, x1, hit)| (hit == TopbarItem::Larvis).then_some((x0 + x1) * 0.5))
+        self.topbar_hits
+            .iter()
+            .find_map(|&(x0, x1, hit)| (hit == TopbarItem::Larvis).then_some((x0 + x1) * 0.5))
     }
     pub fn set_larvis(&mut self, larvis: Option<bool>) {
         if self.larvis != larvis {
@@ -2619,48 +3395,114 @@ impl MacShell {
         }
     }
     /// Re-render tray tiles (template/colour switch in Settings)
-    pub fn invalidate_tray_icons(&mut self){
+    pub fn invalidate_tray_icons(&mut self) {
         self.tray_tile_cache.clear();
-        if !self.tray_items.is_empty(){self.topbar_dirty=true;}
-    }
-    pub fn set_tray_items(&mut self,items:Vec<crate::tray::Item>){
-        if self.tray_menu.as_ref().is_some_and(|m|!items.iter().any(|i|i.key==m.0)){self.close_menus();}
-        if self.tray_items!=items{
-            if self.dock_menu.as_ref().is_some_and(|m|m.items.iter().any(|(_,a)|matches!(a,DockMenuAction::Tray(_)))){self.close_menus();}
-            self.tray_items=items;self.tray_tile_cache.clear();self.topbar_dirty=true;
+        if !self.tray_items.is_empty() {
+            self.topbar_dirty = true;
         }
     }
-    pub fn prepare_tray_menu(&mut self,key:String,generation:u64,x:f32){
-        self.tray_menu=Some((key,generation,x,None));self.open_menu=Some(TopMenu::Tray(0));self.overlay_dirty=true;
+    pub fn set_tray_items(&mut self, items: Vec<crate::tray::Item>) {
+        if self
+            .tray_menu
+            .as_ref()
+            .is_some_and(|m| !items.iter().any(|i| i.key == m.0))
+        {
+            self.close_menus();
+        }
+        if self.tray_items != items {
+            if self.dock_menu.as_ref().is_some_and(|m| {
+                m.items
+                    .iter()
+                    .any(|(_, a)| matches!(a, DockMenuAction::Tray(_)))
+            }) {
+                self.close_menus();
+            }
+            self.tray_items = items;
+            self.tray_tile_cache.clear();
+            self.topbar_dirty = true;
+        }
     }
-    pub fn install_tray_menu(&mut self,key:&str,generation:u64,root:Option<std::sync::Arc<crate::appmenu::MenuNode>>)->bool {
-        let Some(menu)=self.tray_menu.as_mut() else{return false};
-        if menu.0!=key||menu.1!=generation{return false;}
-        let Some(root)=root else{self.close_menus();return true};
-        self.open_menu=Some(TopMenu::Tray(root.id));menu.3=Some(root);self.overlay_dirty=true;true
+    pub fn prepare_tray_menu(&mut self, key: String, generation: u64, x: f32) {
+        self.tray_menu = Some((key, generation, x, None));
+        self.open_menu = Some(TopMenu::Tray(0));
+        self.overlay_dirty = true;
     }
-    pub fn tray_hit(&self,x:f64,y:f64)->Option<(&crate::tray::Item,R)>{
-        if y<0.0||y>=TOP_BAR_HEIGHT as f64{return None;}
-        let (x0,x1,index)=self.topbar_hits.iter().find_map(|&(x0,x1,hit)|match hit{TopbarItem::Tray(i)if x>=x0 as f64&&x<x1 as f64=>Some((x0,x1,i)),_=>None})?;
-        Some((self.tray_items.get(index)?,R::new(x0,0.0,x1-x0,TOP_BAR_HEIGHT as f32)))
+    pub fn install_tray_menu(
+        &mut self,
+        key: &str,
+        generation: u64,
+        root: Option<std::sync::Arc<crate::appmenu::MenuNode>>,
+    ) -> bool {
+        let Some(menu) = self.tray_menu.as_mut() else {
+            return false;
+        };
+        if menu.0 != key || menu.1 != generation {
+            return false;
+        }
+        let Some(root) = root else {
+            self.close_menus();
+            return true;
+        };
+        self.open_menu = Some(TopMenu::Tray(root.id));
+        menu.3 = Some(root);
+        self.overlay_dirty = true;
+        true
     }
-    fn tray_visible_count(&self)->usize{self.tray_items.len().min(((self.screen_w as f32-500.0)/28.0).max(1.0) as usize).min(12)}
+    pub fn tray_hit(&self, x: f64, y: f64) -> Option<(&crate::tray::Item, R)> {
+        if y < 0.0 || y >= TOP_BAR_HEIGHT as f64 {
+            return None;
+        }
+        let (x0, x1, index) = self
+            .topbar_hits
+            .iter()
+            .find_map(|&(x0, x1, hit)| match hit {
+                TopbarItem::Tray(i) if x >= x0 as f64 && x < x1 as f64 => Some((x0, x1, i)),
+                _ => None,
+            })?;
+        Some((
+            self.tray_items.get(index)?,
+            R::new(x0, 0.0, x1 - x0, TOP_BAR_HEIGHT as f32),
+        ))
+    }
+    fn tray_visible_count(&self) -> usize {
+        self.tray_items
+            .len()
+            .min(((self.screen_w as f32 - 500.0) / 28.0).max(1.0) as usize)
+            .min(12)
+    }
 
     fn client_row_capacity(&self) -> usize {
-        (((self.screen_h - TOP_BAR_HEIGHT - 16) as f32 / MENU_ITEM_H) as usize).saturating_sub(2).max(1)
+        (((self.screen_h - TOP_BAR_HEIGHT - 16) as f32 / MENU_ITEM_H) as usize)
+            .saturating_sub(2)
+            .max(1)
     }
 
     /// Consume scrolling while a native menu is open, even outside its panel.
     pub fn scroll_client_menu(&mut self, px: f32, py: f32, delta: f64) -> bool {
-        let Some(menu @ (TopMenu::Client(root)|TopMenu::Tray(root))) = self.open_menu else { return false };
-        if delta == 0.0 { return true; }
+        let Some(menu @ (TopMenu::Client(root) | TopMenu::Tray(root))) = self.open_menu else {
+            return false;
+        };
+        if delta == 0.0 {
+            return true;
+        }
         let panels = self.menu_panels();
         if let Some(depth) = panels.iter().rposition(|(r, _, _)| r.contains(px, py)) {
-            let id = if depth == 0 { root } else { self.client_submenus[depth - 1] };
-            let count = self.native_menu_root(menu).and_then(|r| r.find(id)).map_or(0, |n| n.children.iter().filter(|n| n.visible).count());
+            let id = if depth == 0 {
+                root
+            } else {
+                self.client_submenus[depth - 1]
+            };
+            let count = self
+                .native_menu_root(menu)
+                .and_then(|r| r.find(id))
+                .map_or(0, |n| n.children.iter().filter(|n| n.visible).count());
             let maximum = count.saturating_sub(self.client_row_capacity());
             let offset = self.client_scroll.entry(id).or_default();
-            let next = if delta > 0.0 { (*offset + 3).min(maximum) } else { offset.saturating_sub(3) };
+            let next = if delta > 0.0 {
+                (*offset + 3).min(maximum)
+            } else {
+                offset.saturating_sub(3)
+            };
             if next != *offset {
                 *offset = next;
                 self.client_submenus.truncate(depth);
@@ -2675,15 +3517,41 @@ impl MacShell {
     /// after KeyboardHandle::input has released its lock.
     pub fn client_menu_key(&mut self, direction: i32) -> Option<ShellClickAction> {
         let panels = self.menu_panels();
-        let depth = self.client_hovered.map_or(panels.len().saturating_sub(1), |(d, _)| d.min(panels.len().saturating_sub(1)));
+        let depth = self
+            .client_hovered
+            .map_or(panels.len().saturating_sub(1), |(d, _)| {
+                d.min(panels.len().saturating_sub(1))
+            });
         let panel = panels.get(depth)?;
-        if direction == -2 { // left: close one submenu
-            if self.client_submenus.pop().is_none() { self.close_menus(); }
+        if direction == -2 {
+            // left: close one submenu
+            if self.client_submenus.pop().is_none() {
+                self.close_menus();
+            }
             self.client_hovered = None;
         } else if direction.abs() == 1 {
-            let enabled: Vec<_> = panel.1.iter().enumerate().filter_map(|(i, r)| matches!(r, MenuRow::Item { action: Some(_), .. }).then_some(i)).collect();
-            if enabled.is_empty() { return None; }
-            let current = self.client_hovered.filter(|(d, _)| *d == depth).and_then(|(_, row)| enabled.iter().position(|i| *i == row));
+            let enabled: Vec<_> = panel
+                .1
+                .iter()
+                .enumerate()
+                .filter_map(|(i, r)| {
+                    matches!(
+                        r,
+                        MenuRow::Item {
+                            action: Some(_),
+                            ..
+                        }
+                    )
+                    .then_some(i)
+                })
+                .collect();
+            if enabled.is_empty() {
+                return None;
+            }
+            let current = self
+                .client_hovered
+                .filter(|(d, _)| *d == depth)
+                .and_then(|(_, row)| enabled.iter().position(|i| *i == row));
             let next = match (current, direction) {
                 (Some(i), 1) => (i + 1) % enabled.len(),
                 (Some(i), _) => (i + enabled.len() - 1) % enabled.len(),
@@ -2692,13 +3560,18 @@ impl MacShell {
             };
             self.client_hovered = Some((depth, enabled[next]));
         } else if let Some((d, row)) = self.client_hovered {
-            if let Some(MenuRow::Item { submenu, action, .. }) = panels.get(d).and_then(|p| p.1.get(row)) {
+            if let Some(MenuRow::Item {
+                submenu, action, ..
+            }) = panels.get(d).and_then(|p| p.1.get(row))
+            {
                 if let Some(id) = submenu {
                     self.client_submenus.truncate(d);
                     self.client_submenus.push(*id);
                     self.client_hovered = None;
                 } else if direction == 0 {
-                    let action = action.clone(); self.close_menus(); return action;
+                    let action = action.clone();
+                    self.close_menus();
+                    return action;
                 }
             }
         }
@@ -2707,20 +3580,34 @@ impl MacShell {
     }
 
     /// Exercise our own menu hit testing in screenshot/integration runs, without host input.
-    pub fn debug_client_menu_path(&mut self, path: &str, activate: bool, registry: &AppRegistry) -> Option<ShellClickAction> {
+    pub fn debug_client_menu_path(
+        &mut self,
+        path: &str,
+        activate: bool,
+        registry: &AppRegistry,
+    ) -> Option<ShellClickAction> {
         let parts: Vec<_> = path.split('/').collect();
         let root = self.client_menu.as_ref()?;
         let label = *parts.first()?;
         let node = root.children.iter().find(|n| n.label == label)?;
         let menu = TopMenu::Client(node.id);
-        let (x0, x1, _) = *self.topbar_hits.iter().find(|(_, _, hit)| *hit == TopbarItem::Menu(menu))?;
+        let (x0, x1, _) = *self
+            .topbar_hits
+            .iter()
+            .find(|(_, _, hit)| *hit == TopbarItem::Menu(menu))?;
         self.handle_pointer_click(((x0 + x1) * 0.5) as f64, 12.0, registry);
         for (depth, label) in parts.iter().skip(1).enumerate() {
             let panels = self.menu_panels();
             let panel = panels.get(depth)?;
-            let row = panel.1.iter().position(|r| matches!(r, MenuRow::Item { label: text, .. } if text == label))?;
+            let row = panel
+                .1
+                .iter()
+                .position(|r| matches!(r, MenuRow::Item { label: text, .. } if text == label))?;
             let x = panel.0.x + 40.0;
-            let y = panel.0.y + MENU_PAD + panel.1.iter().take(row).map(Self::row_height).sum::<f32>() + MENU_ITEM_H * 0.5;
+            let y = panel.0.y
+                + MENU_PAD
+                + panel.1.iter().take(row).map(Self::row_height).sum::<f32>()
+                + MENU_ITEM_H * 0.5;
             self.update_pointer_hover(x as f64, y as f64);
             if activate && depth + 2 == parts.len() {
                 return self.handle_pointer_click(x as f64, y as f64, registry);
@@ -2730,50 +3617,98 @@ impl MacShell {
     }
 
     fn row_height(row: &MenuRow) -> f32 {
-        if matches!(row, MenuRow::Separator) { MENU_SEP_H } else { MENU_ITEM_H }
+        if matches!(row, MenuRow::Separator) {
+            MENU_SEP_H
+        } else {
+            MENU_ITEM_H
+        }
     }
 
     fn menu_size(rows: &[MenuRow]) -> (f32, f32) {
         let h = MENU_PAD * 2.0 + rows.iter().map(Self::row_height).sum::<f32>();
-        let w = rows.iter().filter_map(|r| match r {
-            MenuRow::Item { label, shortcut, .. } => Some(label.chars().count() as f32 * 7.3 + shortcut.chars().count() as f32 * 9.0 + 64.0),
-            _ => None,
-        }).fold(MENU_MIN_W, f32::max).min(420.0);
+        let w = rows
+            .iter()
+            .filter_map(|r| match r {
+                MenuRow::Item {
+                    label, shortcut, ..
+                } => Some(
+                    label.chars().count() as f32 * 7.3
+                        + shortcut.chars().count() as f32 * 9.0
+                        + 64.0,
+                ),
+                _ => None,
+            })
+            .fold(MENU_MIN_W, f32::max)
+            .min(420.0);
         (w, h)
     }
 
     /// Root menu plus cascaded submenus, in back-to-front order.
     fn menu_panels(&self) -> Vec<(R, Vec<MenuRow>, Option<usize>)> {
-        let Some(menu) = self.open_menu else { return Vec::new() };
-        let root = (self.menu_rect(menu), self.rows_for_menu(menu), self.menu_hovered);
-        if !matches!(menu, TopMenu::Client(_)|TopMenu::Tray(_)) { return vec![root]; }
+        let Some(menu) = self.open_menu else {
+            return Vec::new();
+        };
+        let root = (
+            self.menu_rect(menu),
+            self.rows_for_menu(menu),
+            self.menu_hovered,
+        );
+        if !matches!(menu, TopMenu::Client(_) | TopMenu::Tray(_)) {
+            return vec![root];
+        }
         let mut panels = vec![root];
         for (depth, id) in self.client_submenus.iter().enumerate() {
             let (parent, rows, _) = &panels[depth];
             let Some(row_index) = rows.iter().position(|r| matches!(r, MenuRow::Item { submenu: Some(child), action: Some(_), .. } if child == id)) else { break };
-            let rows = self.rows_for_menu(if matches!(menu,TopMenu::Tray(_)){TopMenu::Tray(*id)}else{TopMenu::Client(*id)});
+            let rows = self.rows_for_menu(if matches!(menu, TopMenu::Tray(_)) {
+                TopMenu::Tray(*id)
+            } else {
+                TopMenu::Client(*id)
+            });
             let (w, h) = Self::menu_size(&rows);
             let w = w.min((self.screen_w as f32 - 8.0).max(1.0));
-            let x = if parent.x + parent.w + w <= self.screen_w as f32 - 4.0 { parent.x + parent.w - 2.0 } else { (parent.x - w + 2.0).max(4.0) };
-            let y = parent.y + MENU_PAD + panels[depth].1.iter().take(row_index).map(Self::row_height).sum::<f32>();
+            let x = if parent.x + parent.w + w <= self.screen_w as f32 - 4.0 {
+                parent.x + parent.w - 2.0
+            } else {
+                (parent.x - w + 2.0).max(4.0)
+            };
+            let y = parent.y
+                + MENU_PAD
+                + panels[depth]
+                    .1
+                    .iter()
+                    .take(row_index)
+                    .map(Self::row_height)
+                    .sum::<f32>();
             let y = y.min((self.screen_h as f32 - h - 4.0).max(TOP_BAR_HEIGHT as f32 + 3.0));
             panels[depth].2 = Some(row_index);
             panels.push((R::new(x, y, w, h), rows, None));
         }
         if let Some((depth, row)) = self.client_hovered {
-            if let Some(p) = panels.get_mut(depth) { p.2 = Some(row); }
+            if let Some(p) = panels.get_mut(depth) {
+                p.2 = Some(row);
+            }
         }
         panels
     }
 
     fn panel_item_at(&self, px: f32, py: f32) -> Option<(usize, usize)> {
         for (depth, (rect, rows, _)) in self.menu_panels().iter().enumerate().rev() {
-            if !rect.contains(px, py) { continue; }
+            if !rect.contains(px, py) {
+                continue;
+            }
             let mut y = rect.y + MENU_PAD;
             for (i, row) in rows.iter().enumerate() {
                 let h = Self::row_height(row);
                 if py >= y && py < y + h {
-                    return matches!(row, MenuRow::Item { action: Some(_), .. }).then_some((depth, i));
+                    return matches!(
+                        row,
+                        MenuRow::Item {
+                            action: Some(_),
+                            ..
+                        }
+                    )
+                    .then_some((depth, i));
                 }
                 y += h;
             }
@@ -2784,14 +3719,25 @@ impl MacShell {
 
     fn hover_client_menu(&mut self, px: f32, py: f32) {
         let hovered = self.panel_item_at(px, py);
-        if self.client_hovered != hovered { self.client_hovered = hovered; self.overlay_dirty = true; }
+        if self.client_hovered != hovered {
+            self.client_hovered = hovered;
+            self.overlay_dirty = true;
+        }
         if let Some((depth, row)) = hovered {
             let panels = self.menu_panels();
-            let submenu = match &panels[depth].1[row] { MenuRow::Item { submenu, .. } => *submenu, _ => None };
+            let submenu = match &panels[depth].1[row] {
+                MenuRow::Item { submenu, .. } => *submenu,
+                _ => None,
+            };
             let mut path = self.client_submenus.clone();
             path.truncate(depth);
-            if let Some(id) = submenu { path.push(id); }
-            if path != self.client_submenus { self.client_submenus = path; self.overlay_dirty = true; }
+            if let Some(id) = submenu {
+                path.push(id);
+            }
+            if path != self.client_submenus {
+                self.client_submenus = path;
+                self.overlay_dirty = true;
+            }
         }
     }
 
@@ -2802,10 +3748,17 @@ impl MacShell {
         let anchor = self
             .topbar_hits
             .iter()
-            .find(|(_, _, it)| *it == TopbarItem::Menu(menu)||(menu==TopMenu::Input&&*it==TopbarItem::Layout))
+            .find(|(_, _, it)| {
+                *it == TopbarItem::Menu(menu)
+                    || (menu == TopMenu::Input && *it == TopbarItem::Layout)
+            })
             .map(|(x0, _, _)| *x0)
             .unwrap_or(6.0);
-        let anchor=if matches!(menu,TopMenu::Tray(_)){self.tray_menu.as_ref().map_or(anchor,|m|m.2-w*0.5)}else{anchor};
+        let anchor = if matches!(menu, TopMenu::Tray(_)) {
+            self.tray_menu.as_ref().map_or(anchor, |m| m.2 - w * 0.5)
+        } else {
+            anchor
+        };
         let x = (anchor - 2.0).clamp(4.0, (self.screen_w as f32 - w - 4.0).max(4.0));
         R::new(x, TOP_BAR_HEIGHT as f32 + 3.0, w, h)
     }
@@ -2819,9 +3772,20 @@ impl MacShell {
         }
         let mut y = r.y + MENU_PAD;
         for (i, row) in self.rows_for_menu(menu).iter().enumerate() {
-            let h = if matches!(row, MenuRow::Separator) { MENU_SEP_H } else { MENU_ITEM_H };
+            let h = if matches!(row, MenuRow::Separator) {
+                MENU_SEP_H
+            } else {
+                MENU_ITEM_H
+            };
             if py >= y && py < y + h {
-                return matches!(row, MenuRow::Item { action: Some(_), .. }).then_some(i);
+                return matches!(
+                    row,
+                    MenuRow::Item {
+                        action: Some(_),
+                        ..
+                    }
+                )
+                .then_some(i);
             }
             y += h;
         }
@@ -2851,9 +3815,18 @@ impl MacShell {
             return self.cc_layout();
         }
         let w = 300.0;
-        let center = self.topbar_hits.iter().find(|(_, _, h)| *h == TopbarItem::Sound).map(|(a, b, _)| (a + b) * 0.5);
-        let x = center.map_or(self.screen_w as f32 - w - 8.0, |c| c - w * 0.5).clamp(8.0, (self.screen_w as f32 - w - 8.0).max(8.0));
-        (R::new(x, TOP_BAR_HEIGHT as f32 + 5.0, w, self.cc.sound_height()), Vec::new())
+        let center = self
+            .topbar_hits
+            .iter()
+            .find(|(_, _, h)| *h == TopbarItem::Sound)
+            .map(|(a, b, _)| (a + b) * 0.5);
+        let x = center
+            .map_or(self.screen_w as f32 - w - 8.0, |c| c - w * 0.5)
+            .clamp(8.0, (self.screen_w as f32 - w - 8.0).max(8.0));
+        (
+            R::new(x, TOP_BAR_HEIGHT as f32 + 5.0, w, self.cc.sound_height()),
+            Vec::new(),
+        )
     }
 
     fn cc_layout(&self) -> (R, Vec<(R, CcItem)>) {
@@ -2896,8 +3869,15 @@ impl MacShell {
         if crate::glass::live_glass_active() {
             return;
         }
-        if self.cc_backdrop.is_none() && !self.cc_backdrop_requested && crate::theme::has_glass_background() {
-            if self.raster.as_ref().is_some_and(|r| r.submit(crate::raster::Job::CcBackdrop { screen: (self.screen_w, self.screen_h) })) {
+        if self.cc_backdrop.is_none()
+            && !self.cc_backdrop_requested
+            && crate::theme::has_glass_background()
+        {
+            if self.raster.as_ref().is_some_and(|r| {
+                r.submit(crate::raster::Job::CcBackdrop {
+                    screen: (self.screen_w, self.screen_h),
+                })
+            }) {
                 self.cc_backdrop_requested = true;
             }
         }
@@ -2907,12 +3887,27 @@ impl MacShell {
     /// remain live. Toast is hidden while CC is open, so only one origin is needed.
     pub fn raster_cc_backdrop(screen: (i32, i32)) -> CcBackdrop {
         let (panel, items) = Self::cc_layout_for(screen.0);
-        let bounds = panel.grow(16.0).to_buffer(to_phys(screen.0), to_phys(screen.1)).unwrap();
-        let (ox, oy) = (bounds.loc.x as f32 / ui_scale(), bounds.loc.y as f32 / ui_scale());
+        let bounds = panel
+            .grow(16.0)
+            .to_buffer(to_phys(screen.0), to_phys(screen.1))
+            .unwrap();
+        let (ox, oy) = (
+            bounds.loc.x as f32 / ui_scale(),
+            bounds.loc.y as f32 / ui_scale(),
+        );
         crate::theme::set_glass_origin(ox, oy);
-        let mut pixels = tiny_skia::Pixmap::new(bounds.size.w as u32, bounds.size.h as u32).unwrap();
+        let mut pixels =
+            tiny_skia::Pixmap::new(bounds.size.w as u32, bounds.size.h as u32).unwrap();
         let mut pm = pixels.as_mut();
-        draw_glass_panel(&mut pm, panel.x - ox, panel.y - oy, panel.w, panel.h, crate::control_panel::PANEL_RADIUS, false);
+        draw_glass_panel(
+            &mut pm,
+            panel.x - ox,
+            panel.y - oy,
+            panel.w,
+            panel.h,
+            crate::control_panel::PANEL_RADIUS,
+            false,
+        );
         for (r, _) in items {
             crate::control_panel::card(&mut pm, R::new(r.x - ox, r.y - oy, r.w, r.h));
         }
@@ -2931,10 +3926,21 @@ impl MacShell {
         let bar = self.spotlight_bar_rect();
         let (x, y, w) = (bar.x, bar.y, bar.w);
         let search = self.spotlight_mode == SpotlightMode::Search;
-        let n = if search && self.spotlight_query.trim().is_empty() { 0 } else { self.spotlight_hits.len() };
+        let n = if search && self.spotlight_query.trim().is_empty() {
+            0
+        } else {
+            self.spotlight_hits.len()
+        };
         if self.spotlight_mode == SpotlightMode::Emoji {
             let rows = n.div_ceil(crate::clipboard::EMOJI_COLUMNS);
-            let list = (n > 0).then(|| R::new(x, y + 52.0 + 8.0, w, 12.0 + rows as f32 * EMOJI_CELL + EMOJI_FOOTER));
+            let list = (n > 0).then(|| {
+                R::new(
+                    x,
+                    y + 52.0 + 8.0,
+                    w,
+                    12.0 + rows as f32 * EMOJI_CELL + EMOJI_FOOTER,
+                )
+            });
             return (bar, list, n, false);
         }
         let math = search && eval_spotlight_math(&self.spotlight_query).is_some();
@@ -2944,29 +3950,52 @@ impl MacShell {
         (bar, list, vis_n, math)
     }
 
-    fn toast_visible(&self)->bool {
-        !self.toasts.is_empty()&&!self.control_center_open&&!self.center_open&&!matches!(self.open_menu,Some(TopMenu::Tray(_)))
+    fn toast_visible(&self) -> bool {
+        !self.toasts.is_empty()
+            && !self.control_center_open
+            && !self.center_open
+            && !matches!(self.open_menu, Some(TopMenu::Tray(_)))
     }
 
     /// «сейчас», «12 мин назад», «14:05», «вчера», «21.10»
     fn posted_label(t: &NotificationToast) -> String {
         let now = chrono::Local::now();
         let minutes = (now - t.posted).num_minutes();
-        if minutes < 1 { return "сейчас".into(); }
-        if minutes < 60 { return format!("{minutes} мин назад"); }
+        if minutes < 1 {
+            return "сейчас".into();
+        }
+        if minutes < 60 {
+            return format!("{minutes} мин назад");
+        }
         let (day, today) = (t.posted.date_naive(), now.date_naive());
-        if day == today { t.posted.format("%H:%M").to_string() }
-        else if today.pred_opt() == Some(day) { "вчера".into() }
-        else { t.posted.format("%d.%m").to_string() }
+        if day == today {
+            t.posted.format("%H:%M").to_string()
+        } else if today.pred_opt() == Some(day) {
+            "вчера".into()
+        } else {
+            t.posted.format("%d.%m").to_string()
+        }
     }
 
     /// One banner or center card: icon, title, time, two body lines, action buttons and,
     /// on hover, the close button at the top-left corner
     #[allow(clippy::too_many_arguments)]
-    fn draw_toast(pm: &mut PixmapMut, fonts: &mut FontSystem, icons: &mut IconCache, t: &NotificationToast, r: R, hover: Option<ToastPart>, when: &str, banner: bool) {
+    fn draw_toast(
+        pm: &mut PixmapMut,
+        fonts: &mut FontSystem,
+        icons: &mut IconCache,
+        t: &NotificationToast,
+        r: R,
+        hover: Option<ToastPart>,
+        when: &str,
+        banner: bool,
+    ) {
         let p = palette();
-        if banner { draw_glass_panel(pm, r.x, r.y, r.w, r.h, 18.0, false); }
-        else { fill_rounded_rect(pm, r.x, r.y, r.w, r.h, 14.0, p.control_fill); }
+        if banner {
+            draw_glass_panel(pm, r.x, r.y, r.w, r.h, 18.0, false);
+        } else {
+            fill_rounded_rect(pm, r.x, r.y, r.w, r.h, 14.0, p.control_fill);
+        }
         let (ix, iy) = (r.x + 14.0, r.y + 18.0);
         if let Some(img) = &t.image {
             let k = 36.0 / img.width().max(img.height()) as f32;
@@ -2975,32 +4004,104 @@ impl MacShell {
         } else if let Some(icon) = &t.icon {
             draw_any_icon(pm, fonts, icons, icon, &t.app_label, ix, iy, 36.0);
         } else {
-            crate::theme::fill_squircle_gradient(pm, ix, iy, 36.0, rgba(110, 200, 255, 255), rgba(20, 110, 235, 255));
+            crate::theme::fill_squircle_gradient(
+                pm,
+                ix,
+                iy,
+                36.0,
+                rgba(110, 200, 255, 255),
+                rgba(20, 110, 235, 255),
+            );
             draw_feather_logo(pm, ix + 18.0, iy + 18.0, 1.3, Color::WHITE);
         }
         let when_w = fonts.measure_text(when, 11.5, false);
-        fonts.draw_text_clipped(pm, &t.title, r.x + 62.0, r.y + 13.0, r.w - 62.0 - when_w - 24.0, 13.0, p.text, true);
-        fonts.draw_text_right(pm, when, r.x + r.w - 14.0, r.y + 13.5, 11.5, p.text_secondary, false);
-        for (k, line) in fonts.wrap_two_lines(&t.body, r.w - 76.0, 12.5, false).iter().enumerate() {
-            fonts.draw_text(pm, line, r.x + 62.0, r.y + 32.0 + k as f32 * 16.0, 12.5, p.text_secondary, false);
+        fonts.draw_text_clipped(
+            pm,
+            &t.title,
+            r.x + 62.0,
+            r.y + 13.0,
+            r.w - 62.0 - when_w - 24.0,
+            13.0,
+            p.text,
+            true,
+        );
+        fonts.draw_text_right(
+            pm,
+            when,
+            r.x + r.w - 14.0,
+            r.y + 13.5,
+            11.5,
+            p.text_secondary,
+            false,
+        );
+        for (k, line) in fonts
+            .wrap_two_lines(&t.body, r.w - 76.0, 12.5, false)
+            .iter()
+            .enumerate()
+        {
+            fonts.draw_text(
+                pm,
+                line,
+                r.x + 62.0,
+                r.y + 32.0 + k as f32 * 16.0,
+                12.5,
+                p.text_secondary,
+                false,
+            );
         }
         for (a, b) in Self::toast_button_rects(t, r) {
             let hot = hover == Some(ToastPart::Action(a));
-            let fill = if hot { p.accent } else if banner { p.control_fill } else { p.window_bg };
+            let fill = if hot {
+                p.accent
+            } else if banner {
+                p.control_fill
+            } else {
+                p.window_bg
+            };
             fill_rounded_rect(pm, b.x, b.y, b.w, b.h, 7.0, fill);
             let label = fonts.ellipsize(&t.actions[a].1, b.w - 12.0, 12.0, false);
-            fonts.draw_text_centered(pm, &label, b.x + b.w * 0.5, b.y + 5.5, 12.0, if hot { p.on_accent } else { p.text }, false);
+            fonts.draw_text_centered(
+                pm,
+                &label,
+                b.x + b.w * 0.5,
+                b.y + 5.5,
+                12.0,
+                if hot { p.on_accent } else { p.text },
+                false,
+            );
         }
         if hover.is_some() {
             let c = Self::toast_close_rect(r);
             if crate::glass::live_glass_active() {
                 fill_rounded_rect(pm, c.x, c.y, c.w, c.h, c.w * 0.5, p.glass_fill_strong);
-                stroke_rounded_rect(pm, c.x + 0.5, c.y + 0.5, c.w - 1.0, c.h - 1.0, c.w * 0.5 - 0.5, 0.75, p.glass_edge);
-                stroke_rounded_rect(pm, c.x - 0.25, c.y - 0.25, c.w + 0.5, c.h + 0.5, c.w * 0.5 + 0.25, 0.5, p.glass_outline);
+                stroke_rounded_rect(
+                    pm,
+                    c.x + 0.5,
+                    c.y + 0.5,
+                    c.w - 1.0,
+                    c.h - 1.0,
+                    c.w * 0.5 - 0.5,
+                    0.75,
+                    p.glass_edge,
+                );
+                stroke_rounded_rect(
+                    pm,
+                    c.x - 0.25,
+                    c.y - 0.25,
+                    c.w + 0.5,
+                    c.h + 0.5,
+                    c.w * 0.5 + 0.25,
+                    0.5,
+                    p.glass_outline,
+                );
             } else {
                 draw_glass_panel(pm, c.x, c.y, c.w, c.h, c.w * 0.5, false);
             }
-            let col = if hover == Some(ToastPart::Close) { p.text } else { p.text_secondary };
+            let col = if hover == Some(ToastPart::Close) {
+                p.text
+            } else {
+                p.text_secondary
+            };
             fonts.draw_text_centered(pm, "×", c.x + c.w * 0.5, c.y + 1.0, 14.0, col, true);
         }
     }
@@ -3009,22 +4110,39 @@ impl MacShell {
     pub(crate) fn toast_rects(&self) -> Vec<R> {
         let x = self.screen_w as f32 - TOAST_W - 10.0;
         let mut y = TOP_BAR_HEIGHT as f32 + 8.0;
-        self.toasts.iter().map(|t| {
-            let r = R::new(x, y, TOAST_W, t.height());
-            y += r.h + TOAST_GAP;
-            r
-        }).collect()
+        self.toasts
+            .iter()
+            .map(|t| {
+                let r = R::new(x, y, TOAST_W, t.height());
+                y += r.h + TOAST_GAP;
+                r
+            })
+            .collect()
     }
 
-    pub(crate) fn toast_close_rect(r: R) -> R { R::new(r.x - 6.0, r.y - 6.0, 20.0, 20.0) }
+    pub(crate) fn toast_close_rect(r: R) -> R {
+        R::new(r.x - 6.0, r.y - 6.0, 20.0, 20.0)
+    }
 
     fn toast_button_rects(t: &NotificationToast, r: R) -> Vec<(usize, R)> {
         let buttons: Vec<_> = t.buttons().map(|(i, _)| i).collect();
         let n = buttons.len().max(1) as f32;
         let (x0, w) = (r.x + 62.0, r.w - 62.0 - 12.0);
         let bw = (w - (n - 1.0) * 8.0) / n;
-        buttons.into_iter().enumerate()
-            .map(|(k, i)| (i, R::new(x0 + k as f32 * (bw + 8.0), r.y + TOAST_H, bw, TOAST_BUTTON_H)))
+        buttons
+            .into_iter()
+            .enumerate()
+            .map(|(k, i)| {
+                (
+                    i,
+                    R::new(
+                        x0 + k as f32 * (bw + 8.0),
+                        r.y + TOAST_H,
+                        bw,
+                        TOAST_BUTTON_H,
+                    ),
+                )
+            })
             .collect()
     }
 
@@ -3034,13 +4152,18 @@ impl MacShell {
     }
 
     fn toast_at(&self, x: f32, y: f32) -> Option<(usize, ToastPart)> {
-        if !self.toast_visible() { return None; }
+        if !self.toast_visible() {
+            return None;
+        }
         for (i, r) in self.toast_rects().into_iter().enumerate() {
-            if self.toast_hover.is_some_and(|(h, _)| h == i) && Self::toast_close_rect(r).contains(x, y) {
+            if self.toast_hover.is_some_and(|(h, _)| h == i)
+                && Self::toast_close_rect(r).contains(x, y)
+            {
                 return Some((i, ToastPart::Close));
             }
             if r.contains(x, y) {
-                let part = Self::toast_button_rects(&self.toasts[i], r).into_iter()
+                let part = Self::toast_button_rects(&self.toasts[i], r)
+                    .into_iter()
                     .find(|(_, b)| b.contains(x, y))
                     .map_or(ToastPart::Body, |(a, _)| ToastPart::Action(a));
                 return Some((i, part));
@@ -3067,7 +4190,10 @@ impl MacShell {
         } else {
             None
         };
-        if hover!=self.status_hover{self.status_hover=hover;self.topbar_dirty=true;}
+        if hover != self.status_hover {
+            self.status_hover = hover;
+            self.topbar_dirty = true;
+        }
         let center = self.center_at(px as f32, py as f32);
         if center != self.center_hover {
             self.center_hover = center;
@@ -3075,8 +4201,13 @@ impl MacShell {
         }
         let toast = self.toast_at(px as f32, py as f32);
         if toast != self.toast_hover {
-            let left = self.toast_hover.map(|(i, _)| i).filter(|i| toast.map(|(j, _)| j) != Some(*i));
-            if let Some(t) = left.and_then(|i| self.toasts.get_mut(i)) { t.created_at = Instant::now(); }
+            let left = self
+                .toast_hover
+                .map(|(i, _)| i)
+                .filter(|i| toast.map(|(j, _)| j) != Some(*i));
+            if let Some(t) = left.and_then(|i| self.toasts.get_mut(i)) {
+                t.created_at = Instant::now();
+            }
             self.toast_hover = toast;
             self.overlay_dirty = true;
         }
@@ -3086,7 +4217,9 @@ impl MacShell {
             let inside = panel.contains(pos.0, pos.1).then_some(pos);
             let key = |cc: &crate::control_panel::Panel| {
                 if cc.page == crate::control_panel::Page::Main {
-                    cc.hover.and_then(|(x, y)| items.iter().position(|(r, _)| r.contains(x, y))).map(|i| i as u32 + 1000)
+                    cc.hover
+                        .and_then(|(x, y)| items.iter().position(|(r, _)| r.contains(x, y)))
+                        .map(|i| i as u32 + 1000)
                 } else {
                     cc.hover_target(panel).map(|(k, _)| k)
                 }
@@ -3101,7 +4234,7 @@ impl MacShell {
         }
         if self.open_menu.is_some() {
             // Like macOS: with a menu open, sliding along the menu bar switches menus
-            if px>=0.0 && px<self.screen_w as f64 && py>=0.0 && py < TOP_BAR_HEIGHT as f64 {
+            if px >= 0.0 && px < self.screen_w as f64 && py >= 0.0 && py < TOP_BAR_HEIGHT as f64 {
                 if let Some(TopbarItem::Menu(m)) = self.topbar_item_at(px as f32) {
                     if Some(m) != self.open_menu {
                         self.open_menu = Some(m);
@@ -3111,11 +4244,18 @@ impl MacShell {
                         self.overlay_dirty = true;
                         self.topbar_dirty = true;
                     }
-                }else if self.topbar_item_at(px as f32)==Some(TopbarItem::Layout)&&self.open_menu!=Some(TopMenu::Input){
-                    self.open_menu=Some(TopMenu::Input);self.menu_hovered=None;self.client_submenus.clear();self.client_hovered=None;self.overlay_dirty=true;self.topbar_dirty=true;
+                } else if self.topbar_item_at(px as f32) == Some(TopbarItem::Layout)
+                    && self.open_menu != Some(TopMenu::Input)
+                {
+                    self.open_menu = Some(TopMenu::Input);
+                    self.menu_hovered = None;
+                    self.client_submenus.clear();
+                    self.client_hovered = None;
+                    self.overlay_dirty = true;
+                    self.topbar_dirty = true;
                 }
             }
-            if matches!(self.open_menu, Some(TopMenu::Client(_)|TopMenu::Tray(_))) {
+            if matches!(self.open_menu, Some(TopMenu::Client(_) | TopMenu::Tray(_))) {
                 self.hover_client_menu(px as f32, py as f32);
                 return;
             }
@@ -3169,7 +4309,12 @@ impl MacShell {
         }
     }
 
-    pub fn handle_pointer_click(&mut self, px: f64, py: f64, registry: &AppRegistry) -> Option<ShellClickAction> {
+    pub fn handle_pointer_click(
+        &mut self,
+        px: f64,
+        py: f64,
+        registry: &AppRegistry,
+    ) -> Option<ShellClickAction> {
         self.handle_pointer_click_visible(px, py, registry, !self.topbar_hidden, true)
     }
 
@@ -3198,9 +4343,19 @@ impl MacShell {
         }
 
         // Menu bar
-        if topbar_shown && mx>=0.0 && mx<self.screen_w as f32 && my >= 0.0 && my < TOP_BAR_HEIGHT as f32 {
+        if topbar_shown
+            && mx >= 0.0
+            && mx < self.screen_w as f32
+            && my >= 0.0
+            && my < TOP_BAR_HEIGHT as f32
+        {
             let hit = self.topbar_item_at(mx);
-            let was = (self.open_menu, self.control_center_open, self.spotlight_open, self.center_open);
+            let was = (
+                self.open_menu,
+                self.control_center_open,
+                self.spotlight_open,
+                self.center_open,
+            );
             let sound_open = self.control_center_open && self.cc.sound_only;
             self.close_menus();
             match hit {
@@ -3209,17 +4364,27 @@ impl MacShell {
                         self.open_menu = Some(m);
                     }
                 }
-                Some(TopbarItem::Clock)=>{ if !was.3 { self.toggle_center(); } }
+                Some(TopbarItem::Clock) => {
+                    if !was.3 {
+                        self.toggle_center();
+                    }
+                }
                 Some(TopbarItem::Caffeine) => return Some(ShellClickAction::ToggleCaffeine),
                 Some(TopbarItem::Scratch) => return Some(ShellClickAction::ToggleScratch),
                 Some(TopbarItem::DropShelf) => return Some(ShellClickAction::ToggleDropShelf),
                 Some(TopbarItem::Pip) => return Some(ShellClickAction::TopbarPipClick(true)),
                 Some(TopbarItem::SpaceMode) => return Some(ShellClickAction::CycleSpaceMode),
-                Some(TopbarItem::Battery) => return Some(ShellClickAction::OpenSettingsPage(crate::system_settings::Page::Power)),
+                Some(TopbarItem::Battery) => {
+                    return Some(ShellClickAction::OpenSettingsPage(
+                        crate::system_settings::Page::Power,
+                    ))
+                }
                 Some(TopbarItem::ControlCenter) | Some(TopbarItem::Wifi) => {
                     // From the speaker's panel straight to the whole Control Center
                     self.control_center_open = !was.1 || sound_open;
-                    if sound_open { self.cc.close(); }
+                    if sound_open {
+                        self.cc.close();
+                    }
                 }
                 Some(TopbarItem::Sound) => {
                     if !sound_open {
@@ -3230,11 +4395,19 @@ impl MacShell {
                 }
                 Some(TopbarItem::Spotlight) => self.spotlight_open = !was.2,
                 Some(TopbarItem::Layout) => {
-                    self.open_menu=(was.0!=Some(TopMenu::Input)).then_some(TopMenu::Input);
-                    self.topbar_dirty=true;self.overlay_dirty=true;
+                    self.open_menu = (was.0 != Some(TopMenu::Input)).then_some(TopMenu::Input);
+                    self.topbar_dirty = true;
+                    self.overlay_dirty = true;
                 }
                 Some(TopbarItem::Tray(index)) => {
-                    if let Some(item)=self.tray_items.get(index){return Some(ShellClickAction::Tray{key:item.key.clone(),action:crate::tray::Action::Activate,x:mx as i32,y:my as i32});}
+                    if let Some(item) = self.tray_items.get(index) {
+                        return Some(ShellClickAction::Tray {
+                            key: item.key.clone(),
+                            action: crate::tray::Action::Activate,
+                            x: mx as i32,
+                            y: my as i32,
+                        });
+                    }
                 }
                 Some(TopbarItem::TrayOverflow) => {
                     return Some(ShellClickAction::TrayOverflow);
@@ -3252,11 +4425,22 @@ impl MacShell {
             return Some(ShellClickAction::None);
         }
 
-        if matches!(self.open_menu, Some(TopMenu::Client(_)|TopMenu::Tray(_))) {
+        if matches!(self.open_menu, Some(TopMenu::Client(_) | TopMenu::Tray(_))) {
             if let Some((depth, row)) = self.panel_item_at(mx, my) {
-                if let Some(MenuRow::Item { submenu, action, .. }) = self.menu_panels().get(depth).and_then(|p| p.1.get(row)).cloned() {
-                    if submenu.is_some() { self.hover_client_menu(mx, my); }
-                    else { self.close_menus(); return action; }
+                if let Some(MenuRow::Item {
+                    submenu, action, ..
+                }) = self
+                    .menu_panels()
+                    .get(depth)
+                    .and_then(|p| p.1.get(row))
+                    .cloned()
+                {
+                    if submenu.is_some() {
+                        self.hover_client_menu(mx, my);
+                    } else {
+                        self.close_menus();
+                        return action;
+                    }
                     return Some(ShellClickAction::None);
                 }
             }
@@ -3265,9 +4449,16 @@ impl MacShell {
         }
         if self.open_menu.is_some() {
             let idx = self.menu_item_at(mx, my);
-            let rows = self.open_menu.map(|m| self.rows_for_menu(m)).unwrap_or_default();
+            let rows = self
+                .open_menu
+                .map(|m| self.rows_for_menu(m))
+                .unwrap_or_default();
             self.close_menus();
-            if let Some(MenuRow::Item { action: Some(action), .. }) = idx.and_then(|i| rows.get(i)) {
+            if let Some(MenuRow::Item {
+                action: Some(action),
+                ..
+            }) = idx.and_then(|i| rows.get(i))
+            {
                 return Some(action.clone());
             }
             return Some(ShellClickAction::None);
@@ -3280,13 +4471,20 @@ impl MacShell {
                 return Some(ShellClickAction::None);
             }
             self.overlay_dirty = true;
-            if self.cc.page!=crate::control_panel::Page::Main {return Some(self.cc.click(panel,mx,my));}
+            if self.cc.page != crate::control_panel::Page::Main {
+                return Some(self.cc.click(panel, mx, my));
+            }
             if let Some((r, item)) = items.iter().find(|(r, _)| r.contains(mx, my)) {
                 match item {
-                    CcItem::Wifi => { self.cc.open(crate::control_panel::Page::Wifi); return Some(ShellClickAction::Control(crate::controls::Control::Scan)); }
+                    CcItem::Wifi => {
+                        self.cc.open(crate::control_panel::Page::Wifi);
+                        return Some(ShellClickAction::Control(crate::controls::Control::Scan));
+                    }
                     CcItem::Bluetooth => {
                         self.cc.open(crate::control_panel::Page::Bluetooth);
-                        return Some(ShellClickAction::Control(crate::controls::Control::ScanBluetooth));
+                        return Some(ShellClickAction::Control(
+                            crate::controls::Control::ScanBluetooth,
+                        ));
                     }
                     CcItem::Focus => return Some(ShellClickAction::ToggleDoNotDisturb),
                     CcItem::DarkMode => return Some(ShellClickAction::ToggleAppearance),
@@ -3297,14 +4495,20 @@ impl MacShell {
                         }
                     }
                     CcItem::Volume => {
-                        if my<r.y+31.0 {
-                            if mx<r.x+45.0 {return Some(self.cc.mute());}
+                        if my < r.y + 31.0 {
+                            if mx < r.x + 45.0 {
+                                return Some(self.cc.mute());
+                            }
                             self.cc.open(crate::control_panel::Page::Sound);
-                        } else {self.cc.start_slider(Self::cc_slider_rect(*r),mx);}
+                        } else {
+                            self.cc.start_slider(Self::cc_slider_rect(*r), mx);
+                        }
                     }
                     CcItem::Media => {
                         if let Some(player) = &self.cc.media {
-                            return Some(ShellClickAction::Media(crate::control_panel::media_hit(player, *r, mx)));
+                            return Some(ShellClickAction::Media(crate::control_panel::media_hit(
+                                player, *r, mx,
+                            )));
                         }
                     }
                     CcItem::Scale => return Some(ShellClickAction::CycleHiDpiScale),
@@ -3324,7 +4528,8 @@ impl MacShell {
                 if self.spotlight_mode == SpotlightMode::Emoji {
                     let cols = crate::clipboard::EMOJI_COLUMNS;
                     let cell_w = (list.w - 12.0) / cols as f32;
-                    let col = (((mx - list.x - 6.0) / cell_w).floor().max(0.0) as usize).min(cols - 1);
+                    let col =
+                        (((mx - list.x - 6.0) / cell_w).floor().max(0.0) as usize).min(cols - 1);
                     let row = ((my - list.y - 6.0) / EMOJI_CELL).floor().max(0.0) as usize;
                     if let Some(hit) = self.spotlight_hits.get(row * cols + col) {
                         let action = hit.action.clone();
@@ -3355,7 +4560,8 @@ impl MacShell {
         if self.center_open && (!topbar_shown || my >= TOP_BAR_HEIGHT as f32) {
             match self.center_at(mx, my) {
                 Some(hit) => self.center_click(hit),
-                None if self.center_layout().0.contains(mx, my) || self.calendar_rect().contains(mx, my) => {}
+                None if self.center_layout().0.contains(mx, my)
+                    || self.calendar_rect().contains(mx, my) => {}
                 None => self.close_menus(),
             }
             return Some(ShellClickAction::None);
@@ -3365,13 +4571,20 @@ impl MacShell {
             let (id, resident) = (t.id, t.resident);
             let key = match part {
                 ToastPart::Close => None,
-                ToastPart::Body => t.actions.iter().any(|(k, _)| k == "default").then(|| "default".to_string()),
+                ToastPart::Body => t
+                    .actions
+                    .iter()
+                    .any(|(k, _)| k == "default")
+                    .then(|| "default".to_string()),
                 ToastPart::Action(a) => Some(t.actions[a].0.clone()),
             };
             match key {
                 Some(key) if id != 0 => {
-                    self.notification_events.push(NotificationEvent::Invoked(id, key));
-                    if !resident { self.remove_toast(i, crate::notifications::Reason::Dismissed); }
+                    self.notification_events
+                        .push(NotificationEvent::Invoked(id, key));
+                    if !resident {
+                        self.remove_toast(i, crate::notifications::Reason::Dismissed);
+                    }
                 }
                 _ => self.remove_toast(i, crate::notifications::Reason::Dismissed),
             }
@@ -3407,30 +4620,56 @@ impl MacShell {
         if !self.wallpaper_dirty {
             return;
         }
-        if self.raster.as_ref().is_some_and(|worker| worker.submit(crate::raster::Job::Wallpaper {
-            logical: (self.screen_w, self.screen_h), theme: self.theme,image:self.wallpaper_image.clone(),fit:self.wallpaper_prefs.fit,
-        })) { self.wallpaper_dirty = false; }
+        if self.raster.as_ref().is_some_and(|worker| {
+            worker.submit(crate::raster::Job::Wallpaper {
+                logical: (self.screen_w, self.screen_h),
+                theme: self.theme,
+                image: self.wallpaper_image.clone(),
+                fit: self.wallpaper_prefs.fit,
+            })
+        }) {
+            self.wallpaper_dirty = false;
+        }
     }
 
-    pub fn upload_wallpaper(&mut self,renderer:&mut smithay::backend::renderer::gles::GlesRenderer){
-        use smithay::backend::renderer::{ImportMem,element::texture::TextureBuffer};
-        if let Some((pixels,size))=self.wallpaper_pending.take(){
+    pub fn upload_wallpaper(
+        &mut self,
+        renderer: &mut smithay::backend::renderer::gles::GlesRenderer,
+    ) {
+        use smithay::backend::renderer::{element::texture::TextureBuffer, ImportMem};
+        if let Some((pixels, size)) = self.wallpaper_pending.take() {
             self.wallpaper_texture = None;
-            match renderer.import_memory(&pixels,Fourcc::Abgr8888,size.into(),false){Ok(texture)=>{
-                // Decoded pictures are flattened and the built-in ones are opaque: nothing under
-                // the wallpaper needs clearing
-                let opaque=vec![Rectangle::from_size(size.into())];
-                self.wallpaper_texture=Some(TextureBuffer::from_texture(renderer,texture,1,Transform::Normal,Some(opaque)));self.wallpaper_texture_size=size;},Err(e)=>tracing::warn!("wallpaper upload: {e:?}")}
+            match renderer.import_memory(&pixels, Fourcc::Abgr8888, size.into(), false) {
+                Ok(texture) => {
+                    // Decoded pictures are flattened and the built-in ones are opaque: nothing under
+                    // the wallpaper needs clearing
+                    let opaque = vec![Rectangle::from_size(size.into())];
+                    self.wallpaper_texture = Some(TextureBuffer::from_texture(
+                        renderer,
+                        texture,
+                        1,
+                        Transform::Normal,
+                        Some(opaque),
+                    ));
+                    self.wallpaper_texture_size = size;
+                }
+                Err(e) => tracing::warn!("wallpaper upload: {e:?}"),
+            }
             drop(pixels);
             #[cfg(target_os = "linux")]
-            unsafe { libc::malloc_trim(0); }
+            unsafe {
+                libc::malloc_trim(0);
+            }
             self.request_raster_reclaim();
         }
     }
 
     /// Textures for the magnified Dock icons; all are dropped once nothing is magnified
-    pub fn upload_dock_icons(&mut self, renderer: &mut smithay::backend::renderer::gles::GlesRenderer) {
-        use smithay::backend::renderer::{ImportMem, element::texture::TextureBuffer};
+    pub fn upload_dock_icons(
+        &mut self,
+        renderer: &mut smithay::backend::renderer::gles::GlesRenderer,
+    ) {
+        use smithay::backend::renderer::{element::texture::TextureBuffer, ImportMem};
         if self.dock_gpu_icons.is_empty() && !self.dock_icon_textures.is_empty() {
             self.dock_icon_textures.clear();
         }
@@ -3438,7 +4677,10 @@ impl MacShell {
             let size = (pm.width() as i32, pm.height() as i32);
             match renderer.import_memory(pm.data(), Fourcc::Abgr8888, size.into(), false) {
                 Ok(texture) => {
-                    self.dock_icon_textures.insert(key, TextureBuffer::from_texture(renderer, texture, 1, Transform::Normal, None));
+                    self.dock_icon_textures.insert(
+                        key,
+                        TextureBuffer::from_texture(renderer, texture, 1, Transform::Normal, None),
+                    );
                 }
                 Err(e) => {
                     tracing::warn!("dock icon upload: {e:?}");
@@ -3452,7 +4694,12 @@ impl MacShell {
         }
     }
 
-    pub fn ensure_topbar_rendered(&mut self, fonts: &mut FontSystem, active_app_title: &str, _active_layout: &str) {
+    pub fn ensure_topbar_rendered(
+        &mut self,
+        fonts: &mut FontSystem,
+        active_app_title: &str,
+        _active_layout: &str,
+    ) {
         if !self.topbar_dirty {
             return;
         }
@@ -3466,8 +4713,12 @@ impl MacShell {
             self.last_clock_str = Self::format_ru_clock();
         }
         let clock = self.last_clock_str.clone();
-        let (open_menu, cc_open, sp_open, wifi) =
-            (self.open_menu, self.control_center_open, self.spotlight_open, self.wifi_enabled);
+        let (open_menu, cc_open, sp_open, wifi) = (
+            self.open_menu,
+            self.control_center_open,
+            self.spotlight_open,
+            self.wifi_enabled,
+        );
         let sound_open = cc_open && self.cc.sound_only;
         let muted = self.sound_muted();
         // No Wi‑Fi adapter (a desktop on a cable): no Wi‑Fi icon
@@ -3475,28 +4726,53 @@ impl MacShell {
         let p = palette();
         let bar = self.bar_colors();
         let mut hits = Vec::with_capacity(16);
-        let tray=self.tray_items.clone();let visible_tray=self.tray_visible_count();
+        let tray = self.tray_items.clone();
+        let visible_tray = self.tray_visible_count();
         let rec_secs = self.recording_secs;
         let rec_width = if rec_secs.is_some() { 70.0 } else { 0.0 };
         let larvis = self.larvis;
         let larvis_width = if larvis.is_some() { 28.0 } else { 0.0 };
-        let tray_width=visible_tray as f32*28.0+if tray.len()>visible_tray{30.0}else{0.0} + rec_width + larvis_width;
-        let input=self.input_sources.get(self.input_selected).copied().unwrap_or(crate::settings::SOURCES[0]);
-        let hover=self.status_hover;
-        let (center_open,dnd,caffeine,battery)=(self.center_open,self.dnd_active(),self.caffeine,self.battery);
-        let scratch=(self.scratch_open,self.scratch_count);
-        let shelf=(self.shelf_open,self.shelf_count);
+        let tray_width = visible_tray as f32 * 28.0
+            + if tray.len() > visible_tray { 30.0 } else { 0.0 }
+            + rec_width
+            + larvis_width;
+        let input = self
+            .input_sources
+            .get(self.input_selected)
+            .copied()
+            .unwrap_or(crate::settings::SOURCES[0]);
+        let hover = self.status_hover;
+        let (center_open, dnd, caffeine, battery) = (
+            self.center_open,
+            self.dnd_active(),
+            self.caffeine,
+            self.battery,
+        );
+        let scratch = (self.scratch_open, self.scratch_count);
+        let shelf = (self.shelf_open, self.shelf_count);
         let pip_state = self.pip_state;
         let space_mode = self.space_mode;
         let mut menus = vec![(active_app_title.to_string(), TopMenu::App, true, true)];
-        if let Some(root) = self.client_menu.as_ref().filter(|root| root.children.iter().any(|n| n.visible)) {
-            menus.extend(root.children.iter().filter(|n| n.visible && !n.separator).map(|n| (n.label.clone(), TopMenu::Client(n.id), false, n.enabled)));
+        if let Some(root) = self
+            .client_menu
+            .as_ref()
+            .filter(|root| root.children.iter().any(|n| n.visible))
+        {
+            menus.extend(
+                root.children
+                    .iter()
+                    .filter(|n| n.visible && !n.separator)
+                    .map(|n| (n.label.clone(), TopMenu::Client(n.id), false, n.enabled)),
+            );
         } else {
-            menus.extend([("Окно".into(), TopMenu::Window, false, true), ("Справка".into(), TopMenu::Help, false, true)]);
+            menus.extend([
+                ("Окно".into(), TopMenu::Window, false, true),
+                ("Справка".into(), TopMenu::Help, false, true),
+            ]);
         }
 
-        let icons=&mut self.icons;
-        let tray_tile_cache=&mut self.tray_tile_cache;
+        let icons = &mut self.icons;
+        let tray_tile_cache = &mut self.tray_tile_cache;
         let mut ctx = self.topbar_buffer.render();
         let _ = ctx.draw(|buf| {
             // Tahoe: fill the menu bar tint directly in a single pass instead of
@@ -3506,7 +4782,11 @@ impl MacShell {
             let fade = bar.tint.alpha() < 1.0;
             for (row, line) in buf.chunks_exact_mut(pw as usize * 4).enumerate() {
                 let t = row as f32 / (ph - 1).max(1) as f32;
-                let tint = if fade { with_alpha(bar.tint, bar.tint.alpha() * (1.12 - 0.24 * t)) } else { bar.tint };
+                let tint = if fade {
+                    with_alpha(bar.tint, bar.tint.alpha() * (1.12 - 0.24 * t))
+                } else {
+                    bar.tint
+                };
                 let tc = tint.premultiply().to_color_u8();
                 let px = [tc.red(), tc.green(), tc.blue(), tc.alpha()];
                 for chunk in line.chunks_exact_mut(4) {
@@ -3531,43 +4811,109 @@ impl MacShell {
                 } else {
                     0.0
                 };
-                let shelf_reserved = if shelf.1 > 0 { 46.0 } else if shelf.0 { 30.0 } else { 0.0 };
+                let shelf_reserved = if shelf.1 > 0 {
+                    46.0
+                } else if shelf.0 {
+                    30.0
+                } else {
+                    0.0
+                };
                 let pip_reserved = if pip_state.is_some() { 30.0 } else { 0.0 };
                 // The clock's slot is measured with every digit as the widest one, so the
                 // status items do not shuffle when a minute changes; the moon sits in it.
-                let steady: String = clock.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
-                let clock_width = fonts.measure_text(&steady, 13.0, false).ceil() + if dnd { 22.0 } else { 0.0 };
-                let right_reserved = clock_width + 222.0+tray_width+if battery.is_some(){72.0}else{0.0}+if scratch.1>0{46.0}else{0.0}+shelf_reserved+pip_reserved+mode_reserved;
+                let steady: String = clock
+                    .chars()
+                    .map(|c| if c.is_ascii_digit() { '0' } else { c })
+                    .collect();
+                let clock_width =
+                    fonts.measure_text(&steady, 13.0, false).ceil() + if dnd { 22.0 } else { 0.0 };
+                let right_reserved = clock_width
+                    + 222.0
+                    + tray_width
+                    + if battery.is_some() { 72.0 } else { 0.0 }
+                    + if scratch.1 > 0 { 46.0 } else { 0.0 }
+                    + shelf_reserved
+                    + pip_reserved
+                    + mode_reserved;
                 for (label, menu, bold, enabled) in &menus {
                     let available = lw - right_reserved - x - 12.0;
-                    if available < 24.0 { break; }
-                    let max_width = if *bold { available.min(180.0) } else { available };
+                    if available < 24.0 {
+                        break;
+                    }
+                    let max_width = if *bold {
+                        available.min(180.0)
+                    } else {
+                        available
+                    };
                     let label = fonts.ellipsize(label, max_width, 13.0, *bold);
                     let w = fonts.measure_text(&label, 13.0, *bold);
-                    if open_menu == Some(*menu) { highlight(&mut pm, x - 8.0, x + w + 8.0); }
-                    fonts.draw_text(&mut pm, &label, x, text_y, 13.0,
-                        if *enabled { bar.text } else { bar.dim }, *bold);
-                    if *enabled { hits.push((x - 9.0, x + w + 9.0, TopbarItem::Menu(*menu))); }
+                    if open_menu == Some(*menu) {
+                        highlight(&mut pm, x - 8.0, x + w + 8.0);
+                    }
+                    fonts.draw_text(
+                        &mut pm,
+                        &label,
+                        x,
+                        text_y,
+                        13.0,
+                        if *enabled { bar.text } else { bar.dim },
+                        *bold,
+                    );
+                    if *enabled {
+                        hits.push((x - 9.0, x + w + 9.0, TopbarItem::Menu(*menu)));
+                    }
                     x += w + 20.0;
                 }
 
                 // A fixed grid keeps targets aligned when the source or clock changes.
-                let mut rx=lw-14.0;
-                let cw=fonts.measure_text(&clock,13.0,false);
-                if center_open||hover==Some(TopbarItem::Clock){highlight(&mut pm,rx-clock_width-8.0,lw-6.0);}
-                fonts.draw_text(&mut pm,&clock,rx-cw,text_y,13.0,bar.text,false);
-                if dnd {crate::control_panel::moon(&mut pm,rx-cw-13.0,lh*0.5,0.78,bar.text);}
-                hits.push((rx-clock_width-8.0,lw,TopbarItem::Clock));rx-=clock_width+16.0;
-                if hover==Some(TopbarItem::Caffeine){highlight(&mut pm,rx-29.0,rx-1.0);}
-                crate::theme::draw_caffeine_icon(&mut pm,rx-15.0,lh*0.5,1.0,bar.text,caffeine);
-                hits.push((rx-30.0,rx,TopbarItem::Caffeine));rx-=30.0;
-                if scratch.1>0 {
-                    let label=scratch.1.to_string();
-                    let width=fonts.measure_text(&label,12.0,false)+36.0;
-                    if scratch.0||hover==Some(TopbarItem::Scratch){highlight(&mut pm,rx-width+1.0,rx-1.0);}
-                    crate::theme::draw_scratch_icon(&mut pm,rx-width+15.0,lh*0.5,1.0,bar.text);
-                    fonts.draw_text(&mut pm,&label,rx-width+27.0,text_y+0.5,12.0,bar.text,false);
-                    hits.push((rx-width,rx,TopbarItem::Scratch));rx-=width;
+                let mut rx = lw - 14.0;
+                let cw = fonts.measure_text(&clock, 13.0, false);
+                if center_open || hover == Some(TopbarItem::Clock) {
+                    highlight(&mut pm, rx - clock_width - 8.0, lw - 6.0);
+                }
+                fonts.draw_text(&mut pm, &clock, rx - cw, text_y, 13.0, bar.text, false);
+                if dnd {
+                    crate::control_panel::moon(&mut pm, rx - cw - 13.0, lh * 0.5, 0.78, bar.text);
+                }
+                hits.push((rx - clock_width - 8.0, lw, TopbarItem::Clock));
+                rx -= clock_width + 16.0;
+                if hover == Some(TopbarItem::Caffeine) {
+                    highlight(&mut pm, rx - 29.0, rx - 1.0);
+                }
+                crate::theme::draw_caffeine_icon(
+                    &mut pm,
+                    rx - 15.0,
+                    lh * 0.5,
+                    1.0,
+                    bar.text,
+                    caffeine,
+                );
+                hits.push((rx - 30.0, rx, TopbarItem::Caffeine));
+                rx -= 30.0;
+                if scratch.1 > 0 {
+                    let label = scratch.1.to_string();
+                    let width = fonts.measure_text(&label, 12.0, false) + 36.0;
+                    if scratch.0 || hover == Some(TopbarItem::Scratch) {
+                        highlight(&mut pm, rx - width + 1.0, rx - 1.0);
+                    }
+                    crate::theme::draw_scratch_icon(
+                        &mut pm,
+                        rx - width + 15.0,
+                        lh * 0.5,
+                        1.0,
+                        bar.text,
+                    );
+                    fonts.draw_text(
+                        &mut pm,
+                        &label,
+                        rx - width + 27.0,
+                        text_y + 0.5,
+                        12.0,
+                        bar.text,
+                        false,
+                    );
+                    hits.push((rx - width, rx, TopbarItem::Scratch));
+                    rx -= width;
                 }
                 if shelf.1 > 0 || shelf.0 {
                     let width = if shelf.1 > 0 {
@@ -3576,14 +4922,34 @@ impl MacShell {
                         if shelf.0 || hover == Some(TopbarItem::DropShelf) {
                             highlight(&mut pm, rx - w + 1.0, rx - 1.0);
                         }
-                        crate::theme::draw_drop_shelf_icon(&mut pm, rx - w + 15.0, lh * 0.5, 1.0, bar.text);
-                        fonts.draw_text(&mut pm, &label, rx - w + 27.0, text_y + 0.5, 12.0, bar.text, false);
+                        crate::theme::draw_drop_shelf_icon(
+                            &mut pm,
+                            rx - w + 15.0,
+                            lh * 0.5,
+                            1.0,
+                            bar.text,
+                        );
+                        fonts.draw_text(
+                            &mut pm,
+                            &label,
+                            rx - w + 27.0,
+                            text_y + 0.5,
+                            12.0,
+                            bar.text,
+                            false,
+                        );
                         w
                     } else {
                         if shelf.0 || hover == Some(TopbarItem::DropShelf) {
                             highlight(&mut pm, rx - 29.0, rx - 1.0);
                         }
-                        crate::theme::draw_drop_shelf_icon(&mut pm, rx - 15.0, lh * 0.5, 1.0, bar.text);
+                        crate::theme::draw_drop_shelf_icon(
+                            &mut pm,
+                            rx - 15.0,
+                            lh * 0.5,
+                            1.0,
+                            bar.text,
+                        );
                         30.0
                     };
                     hits.push((rx - width, rx, TopbarItem::DropShelf));
@@ -3603,35 +4969,105 @@ impl MacShell {
                     if hover == Some(TopbarItem::SpaceMode) {
                         highlight(&mut pm, rx - width + 1.0, rx - 1.0);
                     }
-                    crate::theme::draw_space_mode_icon(&mut pm, rx - width + 15.0, lh * 0.5, 1.0, bar.text, space_mode);
-                    fonts.draw_text(&mut pm, label, rx - width + 28.0, text_y + 0.5, 12.0, bar.text, false);
+                    crate::theme::draw_space_mode_icon(
+                        &mut pm,
+                        rx - width + 15.0,
+                        lh * 0.5,
+                        1.0,
+                        bar.text,
+                        space_mode,
+                    );
+                    fonts.draw_text(
+                        &mut pm,
+                        label,
+                        rx - width + 28.0,
+                        text_y + 0.5,
+                        12.0,
+                        bar.text,
+                        false,
+                    );
                     hits.push((rx - width, rx, TopbarItem::SpaceMode));
                     rx -= width;
                 }
-                if let Some(b)=battery {
-                    let label=format!("{}%",b.percent);
-                    let tw=fonts.measure_text(&label,12.0,false);
-                    let width=tw+42.0;
-                    if hover==Some(TopbarItem::Battery){highlight(&mut pm,rx-width+1.0,rx-1.0);}
-                    crate::theme::draw_battery_icon(&mut pm,rx-17.0,lh*0.5,bar.text,b.percent,b.charging||b.full,b.low());
-                    fonts.draw_text(&mut pm,&label,rx-width+7.0,text_y+0.5,12.0,bar.text,false);
-                    hits.push((rx-width,rx,TopbarItem::Battery));rx-=width;
-                }
-                for (hit,opened) in [(TopbarItem::ControlCenter,cc_open&&!sound_open),(TopbarItem::Spotlight,sp_open),(TopbarItem::Wifi,false),(TopbarItem::Sound,sound_open)]{
-                    if hit==TopbarItem::Wifi&&!has_wifi {continue;}
-                    if opened||hover==Some(hit){highlight(&mut pm,rx-29.0,rx-1.0);}
-                    let center=rx-15.0;
-                    match hit {
-                        TopbarItem::ControlCenter=>draw_control_center_icon(&mut pm,center,lh*0.5,bar.text),
-                        TopbarItem::Spotlight=>draw_search_icon(&mut pm,center,lh*0.5,5.0,bar.text),
-                        TopbarItem::Wifi=>draw_wifi_icon(&mut pm,center,lh*0.5-2.0,bar.text,wifi),
-                        TopbarItem::Sound=>crate::control_panel::speaker(&mut pm,center,lh*0.5,0.76,bar.text,muted),_=>{}
+                if let Some(b) = battery {
+                    let label = format!("{}%", b.percent);
+                    let tw = fonts.measure_text(&label, 12.0, false);
+                    let width = tw + 42.0;
+                    if hover == Some(TopbarItem::Battery) {
+                        highlight(&mut pm, rx - width + 1.0, rx - 1.0);
                     }
-                    hits.push((rx-30.0,rx,hit));rx-=30.0;
+                    crate::theme::draw_battery_icon(
+                        &mut pm,
+                        rx - 17.0,
+                        lh * 0.5,
+                        bar.text,
+                        b.percent,
+                        b.charging || b.full,
+                        b.low(),
+                    );
+                    fonts.draw_text(
+                        &mut pm,
+                        &label,
+                        rx - width + 7.0,
+                        text_y + 0.5,
+                        12.0,
+                        bar.text,
+                        false,
+                    );
+                    hits.push((rx - width, rx, TopbarItem::Battery));
+                    rx -= width;
                 }
-                if open_menu==Some(TopMenu::Input)||hover==Some(TopbarItem::Layout){highlight(&mut pm,rx-31.0,rx-1.0);}
-                crate::system_settings::draw_input_badge(&mut pm,fonts,input.badge,rx-27.0,(lh-16.0)*0.5,22.0,16.0,bar.text);
-                hits.push((rx-32.0,rx,TopbarItem::Layout));rx-=40.0;
+                for (hit, opened) in [
+                    (TopbarItem::ControlCenter, cc_open && !sound_open),
+                    (TopbarItem::Spotlight, sp_open),
+                    (TopbarItem::Wifi, false),
+                    (TopbarItem::Sound, sound_open),
+                ] {
+                    if hit == TopbarItem::Wifi && !has_wifi {
+                        continue;
+                    }
+                    if opened || hover == Some(hit) {
+                        highlight(&mut pm, rx - 29.0, rx - 1.0);
+                    }
+                    let center = rx - 15.0;
+                    match hit {
+                        TopbarItem::ControlCenter => {
+                            draw_control_center_icon(&mut pm, center, lh * 0.5, bar.text)
+                        }
+                        TopbarItem::Spotlight => {
+                            draw_search_icon(&mut pm, center, lh * 0.5, 5.0, bar.text)
+                        }
+                        TopbarItem::Wifi => {
+                            draw_wifi_icon(&mut pm, center, lh * 0.5 - 2.0, bar.text, wifi)
+                        }
+                        TopbarItem::Sound => crate::control_panel::speaker(
+                            &mut pm,
+                            center,
+                            lh * 0.5,
+                            0.76,
+                            bar.text,
+                            muted,
+                        ),
+                        _ => {}
+                    }
+                    hits.push((rx - 30.0, rx, hit));
+                    rx -= 30.0;
+                }
+                if open_menu == Some(TopMenu::Input) || hover == Some(TopbarItem::Layout) {
+                    highlight(&mut pm, rx - 31.0, rx - 1.0);
+                }
+                crate::system_settings::draw_input_badge(
+                    &mut pm,
+                    fonts,
+                    input.badge,
+                    rx - 27.0,
+                    (lh - 16.0) * 0.5,
+                    22.0,
+                    16.0,
+                    bar.text,
+                );
+                hits.push((rx - 32.0, rx, TopbarItem::Layout));
+                rx -= 40.0;
                 if let Some(secs) = rec_secs {
                     let pill_w = 62.0;
                     let pill_h = 18.0;
@@ -3644,68 +5080,159 @@ impl MacShell {
                     };
                     fill_rounded_rect(&mut pm, px0, py0, pill_w, pill_h, 9.0, bg);
                     // White stop square inside circle + MM:SS
-                    fill_rounded_rect(&mut pm, px0 + 7.0, lh * 0.5 - 3.5, 7.0, 7.0, 1.5, Color::WHITE);
+                    fill_rounded_rect(
+                        &mut pm,
+                        px0 + 7.0,
+                        lh * 0.5 - 3.5,
+                        7.0,
+                        7.0,
+                        1.5,
+                        Color::WHITE,
+                    );
                     let timer_str = format!("{:02}:{:02}", secs / 60, secs % 60);
-                    fonts.draw_text(&mut pm, &timer_str, px0 + 19.0, (lh - 11.5) * 0.5 - 1.0, 11.5, Color::WHITE, true);
+                    fonts.draw_text(
+                        &mut pm,
+                        &timer_str,
+                        px0 + 19.0,
+                        (lh - 11.5) * 0.5 - 1.0,
+                        11.5,
+                        Color::WHITE,
+                        true,
+                    );
                     hits.push((px0 - 2.0, rx + 2.0, TopbarItem::StopRecording));
                     rx -= pill_w + 8.0;
                 }
                 if let Some(shown) = larvis {
                     // A screen with Larvis's dot; filled while his desktop is in front
-                    if hover == Some(TopbarItem::Larvis) { highlight(&mut pm, rx - 27.0, rx - 1.0); }
-                    draw_larvis_desktop_icon(&mut pm, rx - 14.0, lh * 0.5, bar.text, bar.tint, shown);
+                    if hover == Some(TopbarItem::Larvis) {
+                        highlight(&mut pm, rx - 27.0, rx - 1.0);
+                    }
+                    draw_larvis_desktop_icon(
+                        &mut pm,
+                        rx - 14.0,
+                        lh * 0.5,
+                        bar.text,
+                        bar.tint,
+                        shown,
+                    );
                     hits.push((rx - 28.0, rx, TopbarItem::Larvis));
                     rx -= 28.0;
                 }
-                for (index,item) in tray.iter().take(visible_tray).enumerate(){
-                    let x=rx-23.0;let y=(lh-18.0)*0.5;
-                    if hover==Some(TopbarItem::Tray(index)){highlight(&mut pm,rx-27.0,rx-1.0);}
+                for (index, item) in tray.iter().take(visible_tray).enumerate() {
+                    let x = rx - 23.0;
+                    let y = (lh - 18.0) * 0.5;
+                    if hover == Some(TopbarItem::Tray(index)) {
+                        highlight(&mut pm, rx - 27.0, rx - 1.0);
+                    }
                     // A client pixmap is authoritative; an unresolved theme name
                     // must not replace it with the generic application fallback.
                     // In template mode a resolvable `-symbolic` name (vector, made for panels)
                     // beats the client's small raster; otherwise the pixmap stays authoritative.
-                    let by_name=!item.icon_name.is_empty()&&(item.pixels.is_none()||(!crate::tray_icon::colored()&&item.icon_name.ends_with("-symbolic")));
-                    let icon=if by_name{
-                        icons.get(&crate::icons::IconKey::tray(&item.icon_name,to_phys(72) as u32))
-                    }else{None};
-                    let source=icon.or(item.pixels.as_deref());
-                    if let Some(image)=source {
+                    let by_name = !item.icon_name.is_empty()
+                        && (item.pixels.is_none()
+                            || (!crate::tray_icon::colored()
+                                && item.icon_name.ends_with("-symbolic")));
+                    let icon = if by_name {
+                        icons.get(&crate::icons::IconKey::tray(
+                            &item.icon_name,
+                            to_phys(72) as u32,
+                        ))
+                    } else {
+                        None
+                    };
+                    let source = icon.or(item.pixels.as_deref());
+                    if let Some(image) = source {
                         // An icon that would vanish into the wallpaper gets a soft chip;
                         // cache resampled tile + alpha contrast check across hover/clock redraws.
-                        let size=(18.0*ui_scale()).round().max(1.0);
-                        let px_size=size as u32;
-                        let ink={let c=bar.text.to_color_u8();u32::from_be_bytes([c.red(),c.green(),c.blue(),c.alpha()])};
-                        let cache_key=(index,px_size,bar.dark,ink);
+                        let size = (18.0 * ui_scale()).round().max(1.0);
+                        let px_size = size as u32;
+                        let ink = {
+                            let c = bar.text.to_color_u8();
+                            u32::from_be_bytes([c.red(), c.green(), c.blue(), c.alpha()])
+                        };
+                        let cache_key = (index, px_size, bar.dark, ink);
                         if !tray_tile_cache.contains_key(&cache_key) {
                             // Menu-bar template: one ink colour, size and optical centre
-                            let template=if crate::tray_icon::colored(){None}else{crate::tray_icon::render(image,px_size,bar.text)};
-                            if let Some(tile)=template {
-                                tray_tile_cache.insert(cache_key,(tile,false));
-                            } else if let Some(mut tile)=tiny_skia::Pixmap::new(px_size,px_size) {
-                                tile.draw_pixmap(0,0,image.as_ref(),&tiny_skia::PixmapPaint{quality:tiny_skia::FilterQuality::Bilinear,..Default::default()},tiny_skia::Transform::from_scale(size/image.width() as f32,size/image.height() as f32),None);
-                                let chip=tray_icon_needs_chip(&tile,bar.dark);
-                                tray_tile_cache.insert(cache_key,(tile,chip));
+                            let template = if crate::tray_icon::colored() {
+                                None
+                            } else {
+                                crate::tray_icon::render(image, px_size, bar.text)
+                            };
+                            if let Some(tile) = template {
+                                tray_tile_cache.insert(cache_key, (tile, false));
+                            } else if let Some(mut tile) = tiny_skia::Pixmap::new(px_size, px_size)
+                            {
+                                tile.draw_pixmap(
+                                    0,
+                                    0,
+                                    image.as_ref(),
+                                    &tiny_skia::PixmapPaint {
+                                        quality: tiny_skia::FilterQuality::Bilinear,
+                                        ..Default::default()
+                                    },
+                                    tiny_skia::Transform::from_scale(
+                                        size / image.width() as f32,
+                                        size / image.height() as f32,
+                                    ),
+                                    None,
+                                );
+                                let chip = tray_icon_needs_chip(&tile, bar.dark);
+                                tray_tile_cache.insert(cache_key, (tile, chip));
                             }
                         }
-                        if let Some((tile,needs_chip))=tray_tile_cache.get(&cache_key) {
+                        if let Some((tile, needs_chip)) = tray_tile_cache.get(&cache_key) {
                             if *needs_chip {
                                 // A soft disc, like a macOS status item's selection, not a box
-                                fill_rounded_rect(&mut pm,x-2.0,y-2.0,22.0,22.0,11.0,bar.chip);
+                                fill_rounded_rect(
+                                    &mut pm,
+                                    x - 2.0,
+                                    y - 2.0,
+                                    22.0,
+                                    22.0,
+                                    11.0,
+                                    bar.chip,
+                                );
                             }
-                            pm.draw_pixmap((x*ui_scale()).round() as i32,(y*ui_scale()).round() as i32,tile.as_ref(),&tiny_skia::PixmapPaint::default(),tiny_skia::Transform::identity(),None);
+                            pm.draw_pixmap(
+                                (x * ui_scale()).round() as i32,
+                                (y * ui_scale()).round() as i32,
+                                tile.as_ref(),
+                                &tiny_skia::PixmapPaint::default(),
+                                tiny_skia::Transform::identity(),
+                                None,
+                            );
                         }
-                    }else{
-                        crate::theme::stroke_circle(&mut pm,x+9.0,y+9.0,6.0,1.3,bar.text);
-                        let label=item.title.chars().next().unwrap_or('•').to_string();
-                        fonts.draw_text_centered(&mut pm,&label,x+9.0,y+2.0,10.0,bar.text,false);
+                    } else {
+                        crate::theme::stroke_circle(&mut pm, x + 9.0, y + 9.0, 6.0, 1.3, bar.text);
+                        let label = item.title.chars().next().unwrap_or('•').to_string();
+                        fonts.draw_text_centered(
+                            &mut pm,
+                            &label,
+                            x + 9.0,
+                            y + 2.0,
+                            10.0,
+                            bar.text,
+                            false,
+                        );
                     }
-                    if item.attention{fill_circle(&mut pm,x+17.0,y+2.0,2.0,p.accent);}
-                    hits.push((rx-28.0,rx,TopbarItem::Tray(index)));rx-=28.0;
+                    if item.attention {
+                        fill_circle(&mut pm, x + 17.0, y + 2.0, 2.0, p.accent);
+                    }
+                    hits.push((rx - 28.0, rx, TopbarItem::Tray(index)));
+                    rx -= 28.0;
                 }
-                if tray.len()>visible_tray {
-                    let label=format!("+{}",tray.len()-visible_tray);
-                    fonts.draw_text_centered(&mut pm,&label,rx-14.0,text_y,11.0,bar.text,false);
-                    hits.push((rx-30.0,rx,TopbarItem::TrayOverflow));
+                if tray.len() > visible_tray {
+                    let label = format!("+{}", tray.len() - visible_tray);
+                    fonts.draw_text_centered(
+                        &mut pm,
+                        &label,
+                        rx - 14.0,
+                        text_y,
+                        11.0,
+                        bar.text,
+                        false,
+                    );
+                    hits.push((rx - 30.0, rx, TopbarItem::TrayOverflow));
                 }
             }
             Result::<_, ()>::Ok(vec![Rectangle::from_size((pw, ph).into())])
@@ -3730,7 +5257,8 @@ impl MacShell {
         let buf_h = self.dock_buf_h as f32;
         let (min_along, max_along) = self.dock_along_bounds();
         let avail_span = (max_along - min_along).max(1.0);
-        let clamp_along = |w: f32| ((buf_w - w) * 0.5).clamp(min_along, (max_along - w).max(min_along));
+        let clamp_along =
+            |w: f32| ((buf_w - w) * 0.5).clamp(min_along, (max_along - w).max(min_along));
 
         // Base layout (unmagnified), shrunk proportionally when needed so a huge Dock fits on screen like macOS
         let gap = self.dock_gap;
@@ -3739,13 +5267,22 @@ impl MacShell {
         let base_gap = DOCK_ICON_GAP * base_fit;
         let base_sep = SEP * base_fit;
         let base_pad_x = DOCK_PAD_X * base_fit;
-        let base_gap_w = if gap.is_some() { base_icon + base_gap } else { 0.0 };
-        let base_total = n as f32 * base_icon + n.saturating_sub(1) as f32 * base_gap + num_seps * base_sep;
+        let base_gap_w = if gap.is_some() {
+            base_icon + base_gap
+        } else {
+            0.0
+        };
+        let base_total =
+            n as f32 * base_icon + n.saturating_sub(1) as f32 * base_gap + num_seps * base_sep;
         let base_bar_w = base_total + base_gap_w + base_pad_x * 2.0;
         let base_x0 = clamp_along(base_bar_w) + base_pad_x;
         let base_center = |i: usize| {
             base_x0
-                + if gap.is_some_and(|g| i >= g) { base_gap_w } else { 0.0 }
+                + if gap.is_some_and(|g| i >= g) {
+                    base_gap_w
+                } else {
+                    0.0
+                }
                 + i as f32 * (base_icon + base_gap)
                 + base_sep * boundaries.iter().filter(|&&b| i >= b).count() as f32
                 + base_icon * 0.5
@@ -3756,7 +5293,11 @@ impl MacShell {
             .map(|i| match (self.dock_zoom_enabled, self.dock_cursor_x) {
                 (true, Some(cx)) => {
                     let d = ((cx - base_center(i)) / (base_icon * 2.6)).abs();
-                    let f = if d < 1.0 { (d * std::f32::consts::FRAC_PI_2).cos().powi(2) } else { 0.0 };
+                    let f = if d < 1.0 {
+                        (d * std::f32::consts::FRAC_PI_2).cos().powi(2)
+                    } else {
+                        0.0
+                    };
                     base_icon + (mag_peak - base_icon) * f
                 }
                 _ => base_icon,
@@ -3764,8 +5305,10 @@ impl MacShell {
             .collect();
 
         // If hover magnification would push the Dock past the screen edges, compress proportionally so all icons stay on screen
-        let raw_content_w: f32 =
-            sizes.iter().sum::<f32>() + n.saturating_sub(1) as f32 * base_gap + num_seps * base_sep + base_gap_w;
+        let raw_content_w: f32 = sizes.iter().sum::<f32>()
+            + n.saturating_sub(1) as f32 * base_gap
+            + num_seps * base_sep
+            + base_gap_w;
         let raw_bar_w = raw_content_w + base_pad_x * 2.0;
         let mag_fit = if raw_bar_w > avail_span {
             (avail_span / raw_bar_w).clamp(0.15, 1.0)
@@ -3784,11 +5327,18 @@ impl MacShell {
         let pad_y = DOCK_PAD_Y * fit;
         let shelf_icon = dock_icon() * fit;
         let gap_w = base_gap_w * mag_fit;
-        let content_w: f32 =
-            sizes.iter().sum::<f32>() + n.saturating_sub(1) as f32 * icon_gap + num_seps * sep_step + gap_w;
+        let content_w: f32 = sizes.iter().sum::<f32>()
+            + n.saturating_sub(1) as f32 * icon_gap
+            + num_seps * sep_step
+            + gap_w;
         let bar_h = shelf_icon + pad_y * 2.0;
         let bar_w = content_w + pad_x * 2.0;
-        let mut bar = R::new(clamp_along(bar_w), buf_h - bar_h - DOCK_BOTTOM_MARGIN as f32, bar_w, bar_h);
+        let mut bar = R::new(
+            clamp_along(bar_w),
+            buf_h - bar_h - DOCK_BOTTOM_MARGIN as f32,
+            bar_w,
+            bar_h,
+        );
         let baseline = bar.y + bar.h - pad_y;
 
         let mut slots = Vec::with_capacity(n);
@@ -3813,11 +5363,17 @@ impl MacShell {
 
         if let Some((target, center)) = self.dock_anchor {
             if let Some(slot) = slots.iter().find(|s| s.target == target) {
-                let shift = (center - (slot.x + slot.size * 0.5))
-                    .clamp(min_along - bar.x, (max_along - (bar.x + bar.w)).max(min_along - bar.x));
+                let shift = (center - (slot.x + slot.size * 0.5)).clamp(
+                    min_along - bar.x,
+                    (max_along - (bar.x + bar.w)).max(min_along - bar.x),
+                );
                 bar.x += shift;
-                for slot in &mut slots { slot.x += shift; }
-                for sx in &mut sep_x { *sx += shift; }
+                for slot in &mut slots {
+                    slot.x += shift;
+                }
+                for sx in &mut sep_x {
+                    *sx += shift;
+                }
             }
         }
 
@@ -3829,12 +5385,25 @@ impl MacShell {
 
         // Damage: previous and current painted areas only
         let label = hovered.map(|h| self.dock_items[h].label.clone());
-        let label_w = label.as_ref().map(|l| fonts.measure_text(l, 13.0, false) + 20.0).unwrap_or(0.0);
+        let label_w = label
+            .as_ref()
+            .map(|l| fonts.measure_text(l, 13.0, false) + 20.0)
+            .unwrap_or(0.0);
         let top_icon = slots.iter().map(|s| s.y).fold(bar.y, f32::min);
         let map = self.dock_map();
-        let painted = R::new(bar.x - 30.0, top_icon - 40.0, bar.w + 60.0, buf_h - top_icon + 40.0).grow(label_w * 0.5);
+        let painted = R::new(
+            bar.x - 30.0,
+            top_icon - 40.0,
+            bar.w + 60.0,
+            buf_h - top_icon + 40.0,
+        )
+        .grow(label_w * 0.5);
         // A side Dock's label sits beside the icon, outside the turned layout area
-        let painted = if map.edge.vertical() { map.rect(painted).grow(label_w + 20.0) } else { painted };
+        let painted = if map.edge.vertical() {
+            map.rect(painted).grow(label_w + 20.0)
+        } else {
+            painted
+        };
         let (bw, bh) = self.dock_buffer_size();
         let pw = to_phys(bw);
         let ph = to_phys(bh);
@@ -3856,11 +5425,16 @@ impl MacShell {
             }
             let px = crate::icons::icon_bucket((slot.size * ui_scale()).ceil() as u32);
             let key = crate::icons::IconKey::new(&item.icon, &item.label, px);
-            let Some(pm) = self.icons.get(&key).filter(|pm| pm.width() == px) else { continue };
-            if !self.dock_icon_textures.contains_key(&key) && !self.dock_icon_uploads.iter().any(|(k, _)| *k == key) {
+            let Some(pm) = self.icons.get(&key).filter(|pm| pm.width() == px) else {
+                continue;
+            };
+            if !self.dock_icon_textures.contains_key(&key)
+                && !self.dock_icon_uploads.iter().any(|(k, _)| *k == key)
+            {
                 self.dock_icon_uploads.push((key.clone(), pm.clone()));
             }
-            self.dock_gpu_icons.push((map.rect(R::new(slot.x, slot.y, slot.size, slot.size)), key));
+            self.dock_gpu_icons
+                .push((map.rect(R::new(slot.x, slot.y, slot.size, slot.size)), key));
             on_gpu.push(i);
         }
         let (dock_ox, dock_oy) = self.dock_origin();
@@ -3878,11 +5452,18 @@ impl MacShell {
                 // Beside the icon, on the screen's inner side
                 let r = map.rect(R::new(slot.x, slot.y, slot.size, slot.size));
                 let ly = (r.y + r.h * 0.5 - 12.0).clamp(min_along, (buf_w - 28.0).max(min_along));
-                if map.edge == crate::theme::DockEdge::Left { (r.x + r.w + 12.0, ly) } else { (r.x - lw - 12.0, ly) }
+                if map.edge == crate::theme::DockEdge::Left {
+                    (r.x + r.w + 12.0, ly)
+                } else {
+                    (r.x - lw - 12.0, ly)
+                }
             } else {
                 // A name wider than the Dock: `clamp` panics when its bounds cross, and that
                 // panic took the whole session down (drm.log, 2026-10-29)
-                ((slot.x + slot.size * 0.5 - lw * 0.5).clamp(4.0, (buf_w - lw - 4.0).max(4.0)), slot.y - 34.0)
+                (
+                    (slot.x + slot.size * 0.5 - lw * 0.5).clamp(4.0, (buf_w - lw - 4.0).max(4.0)),
+                    slot.y - 34.0,
+                )
             };
             Some((R::new(lx, ly, lw, 24.0), label.as_str()))
         } else {
@@ -3899,11 +5480,23 @@ impl MacShell {
             if let Some(mut pm) = PixmapMut::from_bytes(buf, pw as u32, ph as u32) {
                 // Liquid-glass shelf over the frosted desktop (positions mapped for a side Dock)
                 let shadow = map.rect(R::new(bar.x, bar.y + 2.0, bar.w, bar.h));
-                fill_rounded_rect(&mut pm, shadow.x, shadow.y, shadow.w, shadow.h, radius, rgba(0, 0, 0, 22));
+                fill_rounded_rect(
+                    &mut pm,
+                    shadow.x,
+                    shadow.y,
+                    shadow.w,
+                    shadow.h,
+                    radius,
+                    rgba(0, 0, 0, 22),
+                );
                 crate::theme::fill_frosted(&mut pm, b.x, b.y, b.w, b.h, radius);
                 let dock_tint = if crate::glass::live_glass_active() {
                     if crate::theme::high_contrast() {
-                        if appearance() == Appearance::Dark { rgba(24, 24, 28, 190) } else { rgba(255, 255, 255, 196) }
+                        if appearance() == Appearance::Dark {
+                            rgba(24, 24, 28, 190)
+                        } else {
+                            rgba(255, 255, 255, 196)
+                        }
                     } else if appearance() == Appearance::Dark {
                         rgba(26, 28, 36, 116)
                     } else {
@@ -3915,9 +5508,31 @@ impl MacShell {
                 fill_rounded_rect(&mut pm, b.x, b.y, b.w, b.h, radius, dock_tint);
                 let dark_dock = appearance() == Appearance::Dark;
                 // The dark shelf needs a brighter specular edge than a dark panel to read as glass
-                let edge = if dark_dock && !crate::theme::high_contrast() { rgba(255, 255, 255, 72) } else { p.glass_edge };
-                stroke_rounded_rect(&mut pm, b.x + 0.75, b.y + 0.75, b.w - 1.5, b.h - 1.5, radius - 0.75, 1.0, edge);
-                stroke_rounded_rect(&mut pm, b.x - 0.25, b.y - 0.25, b.w + 0.5, b.h + 0.5, radius + 0.25, 0.5, p.glass_outline);
+                let edge = if dark_dock && !crate::theme::high_contrast() {
+                    rgba(255, 255, 255, 72)
+                } else {
+                    p.glass_edge
+                };
+                stroke_rounded_rect(
+                    &mut pm,
+                    b.x + 0.75,
+                    b.y + 0.75,
+                    b.w - 1.5,
+                    b.h - 1.5,
+                    radius - 0.75,
+                    1.0,
+                    edge,
+                );
+                stroke_rounded_rect(
+                    &mut pm,
+                    b.x - 0.25,
+                    b.y - 0.25,
+                    b.w + 0.5,
+                    b.h + 0.5,
+                    radius + 0.25,
+                    0.5,
+                    p.glass_outline,
+                );
 
                 // Icons rest on the shelf: a soft contact shadow under each tile (two flat
                 // layers, no blur). The Trash is not a tile and gets none.
@@ -3928,8 +5543,24 @@ impl MacShell {
                     }
                     let r = map.rect(R::new(slot.x, slot.y, slot.size, slot.size));
                     let (d, rad) = (slot.size / 50.0, slot.size * 0.225);
-                    fill_rounded_rect(&mut pm, r.x - 0.5 * d, r.y + 1.5 * d, r.w + d, r.h + 1.5 * d, rad + d, rgba(0, 0, 0, far));
-                    fill_rounded_rect(&mut pm, r.x + 1.5 * d, r.y + 2.0 * d, r.w - 3.0 * d, r.h - 0.5 * d, rad, rgba(0, 0, 0, near));
+                    fill_rounded_rect(
+                        &mut pm,
+                        r.x - 0.5 * d,
+                        r.y + 1.5 * d,
+                        r.w + d,
+                        r.h + 1.5 * d,
+                        rad + d,
+                        rgba(0, 0, 0, far),
+                    );
+                    fill_rounded_rect(
+                        &mut pm,
+                        r.x + 1.5 * d,
+                        r.y + 2.0 * d,
+                        r.w - 3.0 * d,
+                        r.h - 0.5 * d,
+                        rad,
+                        rgba(0, 0, 0, near),
+                    );
                 }
 
                 for &sx in &sep_x {
@@ -3945,17 +5576,29 @@ impl MacShell {
                     } else if item.minimized >= item.windows {
                         0
                     } else {
-                        total_dots - (item.minimized as usize).min(total_dots.saturating_sub(1)).max(1)
+                        total_dots
+                            - (item.minimized as usize)
+                                .min(total_dots.saturating_sub(1))
+                                .max(1)
                     };
                     let n = total_dots as f32;
                     for k in 0..total_dots {
                         let dx = (k as f32 - (n - 1.0) * 0.5) * 5.0 * dot_scale;
-                        let (cx, cy) = map.point(slot.x + slot.size * 0.5 + dx, bar.y + bar.h - (3.0 * dot_scale).max(1.5));
+                        let (cx, cy) = map.point(
+                            slot.x + slot.size * 0.5 + dx,
+                            bar.y + bar.h - (3.0 * dot_scale).max(1.5),
+                        );
                         let r_dot = 1.9 * dot_scale;
                         if k < vis_dots {
                             fill_circle(&mut pm, cx, cy, r_dot, p.dock_dot);
                         } else {
-                            fill_circle(&mut pm, cx, cy, r_dot, with_alpha(p.dock_dot_minimized, 0.28));
+                            fill_circle(
+                                &mut pm,
+                                cx,
+                                cy,
+                                r_dot,
+                                with_alpha(p.dock_dot_minimized, 0.28),
+                            );
                             stroke_circle(
                                 &mut pm,
                                 cx,
@@ -3972,9 +5615,26 @@ impl MacShell {
                     }
                     let r = map.rect(R::new(slot.x, slot.y, slot.size, slot.size));
                     if slot.size == dock_icon() {
-                        draw_any_icon(&mut pm, fonts, icons, &item.icon, &item.label, r.x, r.y, slot.size);
+                        draw_any_icon(
+                            &mut pm,
+                            fonts,
+                            icons,
+                            &item.icon,
+                            &item.label,
+                            r.x,
+                            r.y,
+                            slot.size,
+                        );
                     } else {
-                        draw_resampled_icon(&mut pm, icons, &item.icon, &item.label, r.x, r.y, slot.size);
+                        draw_resampled_icon(
+                            &mut pm,
+                            icons,
+                            &item.icon,
+                            &item.label,
+                            r.x,
+                            r.y,
+                            slot.size,
+                        );
                     }
                 }
 
@@ -4020,8 +5680,14 @@ impl MacShell {
         rects
     }
 
-    pub fn ensure_overlay_rendered(&mut self, fonts: &mut FontSystem, registry: &AppRegistry, _active_layout: &str) {
-        let any_allocated = self.overlay_allocated || self.toast_allocated || self.mission_title_allocated;
+    pub fn ensure_overlay_rendered(
+        &mut self,
+        fonts: &mut FontSystem,
+        registry: &AppRegistry,
+        _active_layout: &str,
+    ) {
+        let any_allocated =
+            self.overlay_allocated || self.toast_allocated || self.mission_title_allocated;
         if any_allocated && !self.overlay_dirty {
             return;
         }
@@ -4054,9 +5720,20 @@ impl MacShell {
             for rect in &mut t_damage {
                 rect.loc -= t_bounds.loc;
             }
-            let t_clear = if t_fresh { Vec::new() } else { t_damage.clone() };
-            let (tox, toy) = (t_bounds.loc.x as f32 / ui_scale(), t_bounds.loc.y as f32 / ui_scale());
-            let t_local = |mut r: R| { r.x -= tox; r.y -= toy; r };
+            let t_clear = if t_fresh {
+                Vec::new()
+            } else {
+                t_damage.clone()
+            };
+            let (tox, toy) = (
+                t_bounds.loc.x as f32 / ui_scale(),
+                t_bounds.loc.y as f32 / ui_scale(),
+            );
+            let t_local = |mut r: R| {
+                r.x -= tox;
+                r.y -= toy;
+                r
+            };
             let toasts: Vec<_> = self
                 .toasts
                 .iter()
@@ -4089,7 +5766,8 @@ impl MacShell {
             let pill_global = MissionOverlay::title_rect(win_rect);
             if let Some(m_bounds) = pill_global.grow(16.0).to_buffer(screen_pw, screen_ph) {
                 self.mission_title_glass = Some(pill_global);
-                let m_size_changed = !self.mission_title_allocated || self.mission_title_geometry.size != m_bounds.size;
+                let m_size_changed = !self.mission_title_allocated
+                    || self.mission_title_geometry.size != m_bounds.size;
                 if m_size_changed {
                     self.mission_title_buffer = new_buffer(m_bounds.size.w, m_bounds.size.h);
                     self.mission_title_allocated = true;
@@ -4099,18 +5777,39 @@ impl MacShell {
                 if m_size_changed || self.mission_title_cached.as_ref() != Some(&key) {
                     self.mission_title_cached = Some(key);
                     let (mpw, mph) = (m_bounds.size.w, m_bounds.size.h);
-                    let (mox, moy) = (m_bounds.loc.x as f32 / ui_scale(), m_bounds.loc.y as f32 / ui_scale());
-                    let pill = R::new(pill_global.x - mox, pill_global.y - moy, pill_global.w, pill_global.h);
+                    let (mox, moy) = (
+                        m_bounds.loc.x as f32 / ui_scale(),
+                        m_bounds.loc.y as f32 / ui_scale(),
+                    );
+                    let pill = R::new(
+                        pill_global.x - mox,
+                        pill_global.y - moy,
+                        pill_global.w,
+                        pill_global.h,
+                    );
                     let p = palette();
                     crate::theme::set_glass_origin(mox, moy);
                     let full = vec![Rectangle::from_size((mpw, mph).into())];
-                    let clear = if m_size_changed { Vec::new() } else { full.clone() };
+                    let clear = if m_size_changed {
+                        Vec::new()
+                    } else {
+                        full.clone()
+                    };
                     let mut m_ctx = self.mission_title_buffer.render();
                     let _ = m_ctx.draw(|buf| {
                         clear_rects(buf, mpw, &clear);
                         if let Some(mut pm) = PixmapMut::from_bytes(buf, mpw as u32, mph as u32) {
                             draw_glass_panel(&mut pm, pill.x, pill.y, pill.w, pill.h, 13.0, true);
-                            fonts.draw_text_clipped_centered(&mut pm, &title, pill.x + pill.w * 0.5, pill.y + 5.0, pill.w - 20.0, 12.5, p.text, true);
+                            fonts.draw_text_clipped_centered(
+                                &mut pm,
+                                &title,
+                                pill.x + pill.w * 0.5,
+                                pill.y + 5.0,
+                                pill.w - 20.0,
+                                12.5,
+                                p.text,
+                                true,
+                            );
                         }
                         Result::<_, ()>::Ok(full)
                     });
@@ -4173,12 +5872,21 @@ impl MacShell {
         let mut damage = std::mem::take(&mut self.overlay_painted);
         damage.extend(current.iter().copied());
         self.overlay_painted = current;
-        for rect in &mut damage { rect.loc -= bounds.loc; }
+        for rect in &mut damage {
+            rect.loc -= bounds.loc;
+        }
         // MemoryRenderBuffer::new is already transparent. Do not fault in and
         // clear a second time the panel canvas on its first paint.
         let clear = if fresh { Vec::new() } else { damage.clone() };
-        let (ox, oy) = (bounds.loc.x as f32 / ui_scale(), bounds.loc.y as f32 / ui_scale());
-        let local = |mut r: R| { r.x -= ox; r.y -= oy; r };
+        let (ox, oy) = (
+            bounds.loc.x as f32 / ui_scale(),
+            bounds.loc.y as f32 / ui_scale(),
+        );
+        let local = |mut r: R| {
+            r.x -= ox;
+            r.y -= oy;
+            r
+        };
 
         let p = palette();
         self.overlay_glass.clear();
@@ -4186,11 +5894,21 @@ impl MacShell {
         for (r, _, _) in &raw_menus {
             self.overlay_glass.push((*r, 12.0, 0.9));
         }
-        let menu_panels: Vec<_> = raw_menus.into_iter().map(|(r, rows, hovered)| (local(r), rows, hovered)).collect();
+        let menu_panels: Vec<_> = raw_menus
+            .into_iter()
+            .map(|(r, rows, hovered)| (local(r), rows, hovered))
+            .collect();
         let cc = if self.control_center_open {
             let (panel, items) = self.cc_live();
-            self.overlay_glass.push((panel, crate::control_panel::PANEL_RADIUS, 1.0));
-            (local(panel), items.into_iter().map(|(r, item)| (local(r), item)).collect::<Vec<_>>())
+            self.overlay_glass
+                .push((panel, crate::control_panel::PANEL_RADIUS, 1.0));
+            (
+                local(panel),
+                items
+                    .into_iter()
+                    .map(|(r, item)| (local(r), item))
+                    .collect::<Vec<_>>(),
+            )
         } else {
             (R::new(0.0, 0.0, 0.0, 0.0), Vec::new())
         };
@@ -4212,7 +5930,9 @@ impl MacShell {
             }
         }
         let mission = self.mission.clone().map(|mut m| {
-            for t in &mut m.tiles { t.rect = local(t.rect); }
+            for t in &mut m.tiles {
+                t.rect = local(t.rect);
+            }
             m
         });
         let center_hover = self.center_hover;
@@ -4221,14 +5941,36 @@ impl MacShell {
             let cal_rect = self.calendar_rect();
             self.overlay_glass.push((cal_rect, 18.0, 0.95));
             self.overlay_glass.push((panel, 18.0, 0.95));
-            let rows: Vec<_> = rows.into_iter().map(|(r, row)| (local(r), match row {
-                CenterRow::Group(i) => CenterItem::Group(i, self.history[i].app_label.clone()),
-                CenterRow::Card(i) => CenterItem::Card(i, self.history[i].clone()),
-            })).collect();
-            (local(panel), rows, clear.filter(|_| !self.history.is_empty()).map(local), (local(cal_rect), self.calendar_month()))
+            let rows: Vec<_> = rows
+                .into_iter()
+                .map(|(r, row)| {
+                    (
+                        local(r),
+                        match row {
+                            CenterRow::Group(i) => {
+                                CenterItem::Group(i, self.history[i].app_label.clone())
+                            }
+                            CenterRow::Card(i) => CenterItem::Card(i, self.history[i].clone()),
+                        },
+                    )
+                })
+                .collect();
+            (
+                local(panel),
+                rows,
+                clear.filter(|_| !self.history.is_empty()).map(local),
+                (local(cal_rect), self.calendar_month()),
+            )
         });
-        let input_badges:Vec<_>=if self.open_menu==Some(TopMenu::Input){self.input_sources.iter().map(|s|s.badge).collect()}else{Vec::new()};
-        let active_input_label=self.input_sources.get(self.input_selected).map_or("ABC",|s|s.label);
+        let input_badges: Vec<_> = if self.open_menu == Some(TopMenu::Input) {
+            self.input_sources.iter().map(|s| s.badge).collect()
+        } else {
+            Vec::new()
+        };
+        let active_input_label = self
+            .input_sources
+            .get(self.input_selected)
+            .map_or("ABC", |s| s.label);
         let (cc_open, sp_open) = (self.control_center_open, self.spotlight_open);
         let query = self.spotlight_query.clone();
         let spotlight_input = self.spotlight_input.clone();
@@ -4239,24 +5981,50 @@ impl MacShell {
         let dark = appearance() == Appearance::Dark;
         let scale_pct = format!("{}%", (ui_scale() * 100.0).round() as i32);
         let mode = self.spotlight_mode;
-        let emoji_hits: Vec<(char, String)> = self.spotlight_hits.iter().filter_map(|h| h.emoji.map(|e| (e, h.name.clone()))).collect();
+        let emoji_hits: Vec<(char, String)> = self
+            .spotlight_hits
+            .iter()
+            .filter_map(|h| h.emoji.map(|e| (e, h.name.clone())))
+            .collect();
         self.emoji.begin_frame();
-        let results: Vec<(String, String, String, AppIcon)> = if sp_open && mode != SpotlightMode::Emoji && (mode != SpotlightMode::Search || !query.trim().is_empty()) {
-            self.spotlight_hits.iter().map(|h| (h.name.clone(), h.sub.clone(), h.badge.clone(), h.icon.clone())).collect()
+        let results: Vec<(String, String, String, AppIcon)> = if sp_open
+            && mode != SpotlightMode::Emoji
+            && (mode != SpotlightMode::Search || !query.trim().is_empty())
+        {
+            self.spotlight_hits
+                .iter()
+                .map(|h| {
+                    (
+                        h.name.clone(),
+                        h.sub.clone(),
+                        h.badge.clone(),
+                        h.icon.clone(),
+                    )
+                })
+                .collect()
         } else {
             Vec::new()
         };
-        let dock_menu_on_bar = self.dock_menu.as_ref().is_some_and(|m| !m.follow_dock && m.rect.y <= TOP_BAR_HEIGHT as f32 + 16.0);
+        let dock_menu_on_bar = self
+            .dock_menu
+            .as_ref()
+            .is_some_and(|m| !m.follow_dock && m.rect.y <= TOP_BAR_HEIGHT as f32 + 16.0);
         let mut dock_menu = self.dock_menu.clone();
         if let Some(m) = dock_menu.as_mut() {
             self.overlay_glass.push((m.rect, 12.0, 0.9));
             m.rect = local(m.rect);
         }
-        let cc_backdrop = self
-            .cc_backdrop
-            .as_ref()
-            .filter(|_| !crate::glass::live_glass_active() && menu_panels.is_empty() && !sp_open && dock_menu.is_none());
-        let menu_app = if self.bar_colors().dark { Appearance::Dark } else { Appearance::Light };
+        let cc_backdrop = self.cc_backdrop.as_ref().filter(|_| {
+            !crate::glass::live_glass_active()
+                && menu_panels.is_empty()
+                && !sp_open
+                && dock_menu.is_none()
+        });
+        let menu_app = if self.bar_colors().dark {
+            Appearance::Dark
+        } else {
+            Appearance::Light
+        };
         let mp = crate::theme::palette_for(menu_app);
         let icons = &mut self.icons;
         let emoji_cache = &mut self.emoji;
@@ -4272,7 +6040,14 @@ impl MacShell {
 
             for (r, menu_rows_now, hovered) in &menu_panels {
                 crate::theme::draw_menu_panel_for(&mut pm, r.x, r.y, r.w, r.h, 12.0, menu_app);
-                let sep_col = with_alpha(mp.text, if crate::theme::high_contrast() { 0.30 } else { 0.14 });
+                let sep_col = with_alpha(
+                    mp.text,
+                    if crate::theme::high_contrast() {
+                        0.30
+                    } else {
+                        0.14
+                    },
+                );
                 let muted_col = with_alpha(mp.text_secondary, 0.72);
                 let shortcut_col = with_alpha(mp.text_secondary, 0.84);
                 let mut y = r.y + MENU_PAD;
@@ -4280,14 +6055,37 @@ impl MacShell {
                     match row {
                         MenuRow::Separator => {
                             let sy = y + MENU_SEP_H * 0.5;
-                            stroke_line(&mut pm, r.x + 14.0, sy, r.x + r.w - 14.0, sy, 1.0, sep_col);
+                            stroke_line(
+                                &mut pm,
+                                r.x + 14.0,
+                                sy,
+                                r.x + r.w - 14.0,
+                                sy,
+                                1.0,
+                                sep_col,
+                            );
                             y += MENU_SEP_H;
                         }
-                        MenuRow::Item { label, shortcut, action, checked, radio, submenu } => {
+                        MenuRow::Item {
+                            label,
+                            shortcut,
+                            action,
+                            checked,
+                            radio,
+                            submenu,
+                        } => {
                             let enabled = action.is_some();
                             let hot = enabled && *hovered == Some(i);
                             if hot {
-                                fill_rounded_rect(&mut pm, r.x + 5.0, y, r.w - 10.0, MENU_ITEM_H, 6.0, mp.accent);
+                                fill_rounded_rect(
+                                    &mut pm,
+                                    r.x + 5.0,
+                                    y,
+                                    r.w - 10.0,
+                                    MENU_ITEM_H,
+                                    6.0,
+                                    mp.accent,
+                                );
                             }
                             let col = if hot {
                                 mp.on_accent
@@ -4297,29 +6095,80 @@ impl MacShell {
                                 muted_col
                             };
                             if *checked {
-                                fonts.draw_text(&mut pm, if *radio { "●" } else { "✓" }, r.x + 10.0, y + 3.5, 13.0, col, false);
+                                fonts.draw_text(
+                                    &mut pm,
+                                    if *radio { "●" } else { "✓" },
+                                    r.x + 10.0,
+                                    y + 3.5,
+                                    13.0,
+                                    col,
+                                    false,
+                                );
                             }
                             if submenu.is_some() {
-                                fonts.draw_text_right(&mut pm, "›", r.x + r.w - 12.0, y + 2.0, 16.0, col, false);
+                                fonts.draw_text_right(
+                                    &mut pm,
+                                    "›",
+                                    r.x + r.w - 12.0,
+                                    y + 2.0,
+                                    16.0,
+                                    col,
+                                    false,
+                                );
                             }
                             let sw = if shortcut.is_empty() {
                                 0.0
                             } else {
-                                let sc = if hot { mp.on_accent } else if enabled { shortcut_col } else { muted_col };
-                                fonts.draw_text_right(&mut pm, shortcut, r.x + r.w - 14.0, y + 3.5, 13.0, sc, false) + 16.0
+                                let sc = if hot {
+                                    mp.on_accent
+                                } else if enabled {
+                                    shortcut_col
+                                } else {
+                                    muted_col
+                                };
+                                fonts.draw_text_right(
+                                    &mut pm,
+                                    shortcut,
+                                    r.x + r.w - 14.0,
+                                    y + 3.5,
+                                    13.0,
+                                    sc,
+                                    false,
+                                ) + 16.0
                             };
-                            let inset=if let Some(badge)=input_badges.get(i){
-                                crate::system_settings::draw_input_badge(&mut pm,fonts,badge,r.x+27.0,y+5.0,22.0,16.0,col);58.0
-                            }else{24.0};
-                            fonts.draw_text_clipped(&mut pm, label, r.x + inset, y + 3.5, r.w - inset-14.0 - sw, 13.0, col, false);
+                            let inset = if let Some(badge) = input_badges.get(i) {
+                                crate::system_settings::draw_input_badge(
+                                    &mut pm,
+                                    fonts,
+                                    badge,
+                                    r.x + 27.0,
+                                    y + 5.0,
+                                    22.0,
+                                    16.0,
+                                    col,
+                                );
+                                58.0
+                            } else {
+                                24.0
+                            };
+                            fonts.draw_text_clipped(
+                                &mut pm,
+                                label,
+                                r.x + inset,
+                                y + 3.5,
+                                r.w - inset - 14.0 - sw,
+                                13.0,
+                                col,
+                                false,
+                            );
                             y += MENU_ITEM_H;
                         }
                     }
                 }
             }
 
-            if cc_open && controls.page!=crate::control_panel::Page::Main {
-                controls.paint(&mut pm,fonts,cc.0);
+            if cc_open && controls.page != crate::control_panel::Page::Main {
+                controls.paint(&mut pm, fonts, cc.0);
             } else if cc_open {
                 let (panel, items) = &cc;
                 if let Some(backdrop) = cc_backdrop {
@@ -4327,72 +6176,213 @@ impl MacShell {
                     let source_stride = backdrop.bounds.size.w as usize * 4;
                     let x = (backdrop.bounds.loc.x - bounds.loc.x) as usize;
                     let y = (backdrop.bounds.loc.y - bounds.loc.y) as usize;
-                    for (row, source) in backdrop.pixels.data().chunks_exact(source_stride).enumerate() {
+                    for (row, source) in backdrop
+                        .pixels
+                        .data()
+                        .chunks_exact(source_stride)
+                        .enumerate()
+                    {
                         let start = (y + row) * stride + x * 4;
                         pm.data_mut()[start..start + source_stride].copy_from_slice(source);
                     }
                 } else {
-                    draw_glass_panel(&mut pm, panel.x, panel.y, panel.w, panel.h, crate::control_panel::PANEL_RADIUS, false);
+                    draw_glass_panel(
+                        &mut pm,
+                        panel.x,
+                        panel.y,
+                        panel.w,
+                        panel.h,
+                        crate::control_panel::PANEL_RADIUS,
+                        false,
+                    );
                 }
                 use crate::control_panel::{self as cp, Icon};
                 // Hover: global pointer → this buffer's local coordinates
                 let cc_hover = controls.hover.map(|(x, y)| (x - ox, y - oy));
                 for (r, item) in items {
-                    if cc_backdrop.is_none() { cp::card(&mut pm, *r); }
-                    if cc_hover.is_some_and(|(x, y)| r.contains(x, y)) { cp::card_hover(&mut pm, *r); }
+                    if cc_backdrop.is_none() {
+                        cp::card(&mut pm, *r);
+                    }
+                    if cc_hover.is_some_and(|(x, y)| r.contains(x, y)) {
+                        cp::card_hover(&mut pm, *r);
+                    }
                     let mid = r.y + r.h * 0.5;
                     // Two lines beside a plate; a title too long for the tile gets a size smaller
-                    let lines = |pm: &mut PixmapMut, fonts: &mut FontSystem, title: &str, sub: &str| {
-                        let room = r.w - 48.0 - 8.0;
-                        let size = if fonts.measure_text(title, 13.0, true) > room { 12.0 } else { 13.0 };
-                        fonts.draw_text_clipped(pm, title, r.x + 48.0, mid - 15.5, room, size, p.text, true);
-                        fonts.draw_text_clipped(pm, sub, r.x + 48.0, mid + 1.5, room, 11.5, p.text_secondary, false);
-                    };
-                    let toggle = |pm: &mut PixmapMut, fonts: &mut FontSystem, on: bool, title: &str, sub: &str, icon: Icon| {
+                    let lines =
+                        |pm: &mut PixmapMut, fonts: &mut FontSystem, title: &str, sub: &str| {
+                            let room = r.w - 48.0 - 8.0;
+                            let size = if fonts.measure_text(title, 13.0, true) > room {
+                                12.0
+                            } else {
+                                13.0
+                            };
+                            fonts.draw_text_clipped(
+                                pm,
+                                title,
+                                r.x + 48.0,
+                                mid - 15.5,
+                                room,
+                                size,
+                                p.text,
+                                true,
+                            );
+                            fonts.draw_text_clipped(
+                                pm,
+                                sub,
+                                r.x + 48.0,
+                                mid + 1.5,
+                                room,
+                                11.5,
+                                p.text_secondary,
+                                false,
+                            );
+                        };
+                    let toggle = |pm: &mut PixmapMut,
+                                  fonts: &mut FontSystem,
+                                  on: bool,
+                                  title: &str,
+                                  sub: &str,
+                                  icon: Icon| {
                         cp::disc(pm, r.x + 26.0, mid, 15.0, on);
-                        cp::icon(pm, icon, r.x + 26.0, mid, if on { p.on_accent } else { p.text }, false);
+                        cp::icon(
+                            pm,
+                            icon,
+                            r.x + 26.0,
+                            mid,
+                            if on { p.on_accent } else { p.text },
+                            false,
+                        );
                         lines(pm, fonts, title, sub);
                     };
-                    let tile = |pm: &mut PixmapMut, fonts: &mut FontSystem, title: &str, sub: &str, icon: Icon| {
+                    let tile = |pm: &mut PixmapMut,
+                                fonts: &mut FontSystem,
+                                title: &str,
+                                sub: &str,
+                                icon: Icon| {
                         cp::chip(pm, r.x + 26.0, mid);
                         cp::icon(pm, icon, r.x + 26.0, mid, p.text, false);
                         lines(pm, fonts, title, sub);
                     };
                     // A slider card: glyph, title, value on the right, the slider under them
-                    let header = |pm: &mut PixmapMut, fonts: &mut FontSystem, icon: Icon, title: &str, value: &str, muted: bool| {
+                    let header = |pm: &mut PixmapMut,
+                                  fonts: &mut FontSystem,
+                                  icon: Icon,
+                                  title: &str,
+                                  value: &str,
+                                  muted: bool| {
                         cp::icon(pm, icon, r.x + 24.0, r.y + 18.0, p.text, muted);
                         fonts.draw_text(pm, title, r.x + 42.0, r.y + 9.5, 13.0, p.text, true);
-                        fonts.draw_text_right(pm, value, r.x + r.w - 14.0, r.y + 11.0, 11.5, p.text_secondary, false);
+                        fonts.draw_text_right(
+                            pm,
+                            value,
+                            r.x + r.w - 14.0,
+                            r.y + 11.0,
+                            11.5,
+                            p.text_secondary,
+                            false,
+                        );
                     };
                     match item {
-                        CcItem::Wifi => toggle(&mut pm, fonts, wifi, "Wi‑Fi", controls.wifi.subtitle(), Icon::Wifi),
-                        CcItem::Bluetooth => toggle(&mut pm, fonts, controls.bluetooth.available && controls.bluetooth.powered, "Bluetooth", controls.bluetooth.subtitle(), Icon::Bluetooth),
-                        CcItem::Focus => toggle(&mut pm, fonts, dnd, "Не беспокоить", if dnd { "Вкл." } else { "Выкл." }, Icon::Moon),
-                        CcItem::DarkMode => toggle(&mut pm, fonts, dark, "Тёмный режим", if dark { "Вкл." } else { "Выкл." }, Icon::Contrast),
+                        CcItem::Wifi => toggle(
+                            &mut pm,
+                            fonts,
+                            wifi,
+                            "Wi‑Fi",
+                            controls.wifi.subtitle(),
+                            Icon::Wifi,
+                        ),
+                        CcItem::Bluetooth => toggle(
+                            &mut pm,
+                            fonts,
+                            controls.bluetooth.available && controls.bluetooth.powered,
+                            "Bluetooth",
+                            controls.bluetooth.subtitle(),
+                            Icon::Bluetooth,
+                        ),
+                        CcItem::Focus => toggle(
+                            &mut pm,
+                            fonts,
+                            dnd,
+                            "Не беспокоить",
+                            if dnd { "Вкл." } else { "Выкл." },
+                            Icon::Moon,
+                        ),
+                        CcItem::DarkMode => toggle(
+                            &mut pm,
+                            fonts,
+                            dark,
+                            "Тёмный режим",
+                            if dark { "Вкл." } else { "Выкл." },
+                            Icon::Contrast,
+                        ),
                         CcItem::Brightness => match controls.shown_brightness() {
                             Some(b) => {
-                                header(&mut pm, fonts, Icon::Sun, "Дисплей", &format!("{}%", (b * 100.0).round() as u32), false);
+                                header(
+                                    &mut pm,
+                                    fonts,
+                                    Icon::Sun,
+                                    "Дисплей",
+                                    &format!("{}%", (b * 100.0).round() as u32),
+                                    false,
+                                );
                                 cp::slider(&mut pm, Self::cc_slider_rect(*r), b, true);
                             }
                             None => {
                                 header(&mut pm, fonts, Icon::Sun, "Дисплей", "", false);
-                                fonts.draw_text_clipped(&mut pm, "Яркость этого дисплея недоступна", r.x + 14.0, r.y + 35.0, r.w - 28.0, 11.5, p.text_secondary, false);
+                                fonts.draw_text_clipped(
+                                    &mut pm,
+                                    "Яркость этого дисплея недоступна",
+                                    r.x + 14.0,
+                                    r.y + 35.0,
+                                    r.w - 28.0,
+                                    11.5,
+                                    p.text_secondary,
+                                    false,
+                                );
                             }
                         },
                         CcItem::Volume => {
                             let current = controls.audio.current();
                             let muted = current.is_some_and(|s| s.muted);
-                            let sub = current.map(|s| if s.muted { "Без звука ›".into() } else { format!("{}% ›", (vol * 100.0).round() as u32) }).unwrap_or_else(|| "Нет устройств ›".into());
+                            let sub = current
+                                .map(|s| {
+                                    if s.muted {
+                                        "Без звука ›".into()
+                                    } else {
+                                        format!("{}% ›", (vol * 100.0).round() as u32)
+                                    }
+                                })
+                                .unwrap_or_else(|| "Нет устройств ›".into());
                             header(&mut pm, fonts, Icon::Speaker, "Звук", &sub, muted);
                             cp::slider(&mut pm, Self::cc_slider_rect(*r), vol, current.is_some());
                         }
-                        CcItem::Media => cp::paint_media(&mut pm, fonts, controls.media.as_ref(), *r),
+                        CcItem::Media => {
+                            cp::paint_media(&mut pm, fonts, controls.media.as_ref(), *r)
+                        }
                         CcItem::Scale => tile(&mut pm, fonts, "Масштаб", &scale_pct, Icon::Scale),
-                        CcItem::Wallpaper => tile(&mut pm, fonts, "Обои", theme_name, Icon::Wallpaper),
+                        CcItem::Wallpaper => {
+                            tile(&mut pm, fonts, "Обои", theme_name, Icon::Wallpaper)
+                        }
                         CcItem::Layout => {
                             cp::icon(&mut pm, Icon::Keyboard, r.x + 26.0, mid, p.text, false);
-                            fonts.draw_text(&mut pm, "Источник ввода", r.x + 48.0, mid - 8.5, 13.0, p.text, true);
-                            fonts.draw_text_right(&mut pm, active_input_label, r.x + r.w - 14.0, mid - 8.5, 13.0, p.text_secondary, false);
+                            fonts.draw_text(
+                                &mut pm,
+                                "Источник ввода",
+                                r.x + 48.0,
+                                mid - 8.5,
+                                13.0,
+                                p.text,
+                                true,
+                            );
+                            fonts.draw_text_right(
+                                &mut pm,
+                                active_input_label,
+                                r.x + r.w - 14.0,
+                                mid - 8.5,
+                                13.0,
+                                p.text_secondary,
+                                false,
+                            );
                         }
                     }
                 }
@@ -4401,23 +6391,50 @@ impl MacShell {
             if sp_open {
                 let (bar, list, _, math) = &sp;
                 draw_glass_panel(&mut pm, bar.x, bar.y, bar.w, bar.h, bar.h * 0.5, true);
-                draw_search_icon(&mut pm, bar.x + 26.0, bar.y + bar.h * 0.5, 7.5, p.text_secondary);
+                draw_search_icon(
+                    &mut pm,
+                    bar.x + 26.0,
+                    bar.y + bar.h * 0.5,
+                    7.5,
+                    p.text_secondary,
+                );
                 if query.is_empty() {
                     let placeholder = match mode {
                         SpotlightMode::Search => "Поиск Spotlight",
-                        SpotlightMode::Clipboard if results.is_empty() => "История буфера обмена пуста",
+                        SpotlightMode::Clipboard if results.is_empty() => {
+                            "История буфера обмена пуста"
+                        }
                         SpotlightMode::Clipboard => "Поиск в истории буфера обмена",
                         SpotlightMode::Emoji => "Поиск эмодзи",
                         SpotlightMode::MenuHud if results.is_empty() => "Нет доступных команд меню",
                         SpotlightMode::MenuHud => "Поиск команд меню…",
                     };
-                    fonts.draw_text(&mut pm, placeholder, bar.x + 50.0, bar.y + 14.0, 20.0, p.text_tertiary, false);
+                    fonts.draw_text(
+                        &mut pm,
+                        placeholder,
+                        bar.x + 50.0,
+                        bar.y + 14.0,
+                        20.0,
+                        p.text_tertiary,
+                        false,
+                    );
                 } else {
                     let mut field = spotlight_input.clone();
                     if field.text() != query {
                         field.set(&query);
                     }
-                    field.draw(&mut pm, fonts, bar.x + 50.0, bar.y + 14.0, bar.w - 70.0, 20.0, false, p.text, true, p.accent);
+                    field.draw(
+                        &mut pm,
+                        fonts,
+                        bar.x + 50.0,
+                        bar.y + 14.0,
+                        bar.w - 70.0,
+                        20.0,
+                        false,
+                        p.text,
+                        true,
+                        p.accent,
+                    );
                 }
                 if let Some(list) = list.filter(|_| mode == SpotlightMode::Emoji) {
                     draw_glass_panel(&mut pm, list.x, list.y, list.w, list.h, 18.0, true);
@@ -4430,22 +6447,54 @@ impl MacShell {
                         let cx = list.x + 6.0 + (i % cols) as f32 * cell_w;
                         let cy = list.y + 6.0 + (i / cols) as f32 * EMOJI_CELL;
                         if i == sel {
-                            fill_rounded_rect(&mut pm, cx + 2.0, cy + 2.0, cell_w - 4.0, EMOJI_CELL - 4.0, 10.0, with_alpha(p.accent, 0.3));
+                            fill_rounded_rect(
+                                &mut pm,
+                                cx + 2.0,
+                                cy + 2.0,
+                                cell_w - 4.0,
+                                EMOJI_CELL - 4.0,
+                                10.0,
+                                with_alpha(p.accent, 0.3),
+                            );
                         }
                         let ex = ((cx + (cell_w - glyph) * 0.5) * scale).round() as i32;
                         let ey = ((cy + (EMOJI_CELL - glyph) * 0.5) * scale).round() as i32;
                         emoji_cache.draw(&mut pm, *ch, ex, ey, (glyph * scale).round() as u32);
                     }
                     if let Some((_, name)) = emoji_hits.get(sel) {
-                        fonts.draw_text(&mut pm, name, list.x + 20.0, list.y + list.h - EMOJI_FOOTER + 2.0, 12.0, p.text_secondary, false);
+                        fonts.draw_text(
+                            &mut pm,
+                            name,
+                            list.x + 20.0,
+                            list.y + list.h - EMOJI_FOOTER + 2.0,
+                            12.0,
+                            p.text_secondary,
+                            false,
+                        );
                     }
                 } else if let Some(list) = list {
                     draw_glass_panel(&mut pm, list.x, list.y, list.w, list.h, 18.0, true);
                     let mut y = list.y + 6.0;
                     if *math {
                         if let Some(ans) = eval_spotlight_math(&query) {
-                            fonts.draw_text(&mut pm, &format!("= {ans}"), list.x + 20.0, y + 9.0, 18.0, p.text, true);
-                            fonts.draw_text_right(&mut pm, "Калькулятор", list.x + list.w - 20.0, y + 12.0, 12.0, p.text_secondary, false);
+                            fonts.draw_text(
+                                &mut pm,
+                                &format!("= {ans}"),
+                                list.x + 20.0,
+                                y + 9.0,
+                                18.0,
+                                p.text,
+                                true,
+                            );
+                            fonts.draw_text_right(
+                                &mut pm,
+                                "Калькулятор",
+                                list.x + list.w - 20.0,
+                                y + 12.0,
+                                12.0,
+                                p.text_secondary,
+                                false,
+                            );
                             y += 40.0;
                         }
                     }
@@ -4453,15 +6502,37 @@ impl MacShell {
                     let sel = selected.min(total_results.saturating_sub(1));
                     let start = scroll.min(total_results);
                     let end = total_results.min(start + Self::SPOTLIGHT_VISIBLE_ROWS);
-                    for (offset, (name, sub, badge, icon)) in results[start..end].iter().enumerate() {
+                    for (offset, (name, sub, badge, icon)) in results[start..end].iter().enumerate()
+                    {
                         let i = start + offset;
                         let hot = i == sel;
                         if hot {
-                            fill_rounded_rect(&mut pm, list.x + 6.0, y, list.w - 12.0, 40.0, 10.0, p.accent);
+                            fill_rounded_rect(
+                                &mut pm,
+                                list.x + 6.0,
+                                y,
+                                list.w - 12.0,
+                                40.0,
+                                10.0,
+                                p.accent,
+                            );
                         }
-                        draw_any_icon(&mut pm, fonts, icons, icon, name, list.x + 14.0, y + 5.0, 30.0);
+                        draw_any_icon(
+                            &mut pm,
+                            fonts,
+                            icons,
+                            icon,
+                            name,
+                            list.x + 14.0,
+                            y + 5.0,
+                            30.0,
+                        );
                         let fg = if hot { p.on_accent } else { p.text };
-                        let fg2 = if hot { with_alpha(p.on_accent, 0.8) } else { p.text_secondary };
+                        let fg2 = if hot {
+                            with_alpha(p.on_accent, 0.8)
+                        } else {
+                            p.text_secondary
+                        };
                         let badge_reserve = if badge.is_empty() {
                             0.0
                         } else {
@@ -4481,35 +6552,84 @@ impl MacShell {
                         };
                         let max_name_w = (list.w - 90.0 - badge_reserve).max(80.0);
                         let shown_name = fonts.ellipsize(name, max_name_w, 14.0, false);
-                        let nw = fonts.draw_text(&mut pm, &shown_name, list.x + 54.0, y + 11.0, 14.0, fg, false);
+                        let nw = fonts.draw_text(
+                            &mut pm,
+                            &shown_name,
+                            list.x + 54.0,
+                            y + 11.0,
+                            14.0,
+                            fg,
+                            false,
+                        );
                         let sub_w = list.w - 90.0 - badge_reserve - nw;
                         if sub_w > 24.0 && !sub.is_empty() {
-                            fonts.draw_text_clipped(&mut pm, sub, list.x + 66.0 + nw, y + 12.5, sub_w, 12.0, fg2, false);
+                            fonts.draw_text_clipped(
+                                &mut pm,
+                                sub,
+                                list.x + 66.0 + nw,
+                                y + 12.5,
+                                sub_w,
+                                12.0,
+                                fg2,
+                                false,
+                            );
                         }
                         y += 40.0;
                     }
                     if total_results > Self::SPOTLIGHT_VISIBLE_ROWS {
                         let track_h = Self::SPOTLIGHT_VISIBLE_ROWS as f32 * 40.0 - 8.0;
-                        let thumb_h = (track_h * (Self::SPOTLIGHT_VISIBLE_ROWS as f32 / total_results as f32)).max(20.0);
-                        let max_scroll = (total_results - Self::SPOTLIGHT_VISIBLE_ROWS).max(1) as f32;
-                        let thumb_y = list.y + 10.0 + (track_h - thumb_h) * (start as f32 / max_scroll);
-                        fill_rounded_rect(&mut pm, list.x + list.w - 5.0, thumb_y, 2.5, thumb_h, 1.25, with_alpha(p.text_tertiary, 0.55));
+                        let thumb_h = (track_h
+                            * (Self::SPOTLIGHT_VISIBLE_ROWS as f32 / total_results as f32))
+                            .max(20.0);
+                        let max_scroll =
+                            (total_results - Self::SPOTLIGHT_VISIBLE_ROWS).max(1) as f32;
+                        let thumb_y =
+                            list.y + 10.0 + (track_h - thumb_h) * (start as f32 / max_scroll);
+                        fill_rounded_rect(
+                            &mut pm,
+                            list.x + list.w - 5.0,
+                            thumb_y,
+                            2.5,
+                            thumb_h,
+                            1.25,
+                            with_alpha(p.text_tertiary, 0.55),
+                        );
                     }
                 }
             }
 
             if let Some(m) = dock_menu.as_ref() {
                 let r = m.rect;
-                let dm_app = if dock_menu_on_bar { menu_app } else { appearance() };
+                let dm_app = if dock_menu_on_bar {
+                    menu_app
+                } else {
+                    appearance()
+                };
                 let dp = if dock_menu_on_bar { &mp } else { &p };
                 crate::theme::draw_menu_panel_for(&mut pm, r.x, r.y, r.w, r.h, 12.0, dm_app);
                 for (i, (label, _)) in m.items.iter().enumerate() {
                     let y = r.y + MENU_PAD + i as f32 * MENU_ITEM_H;
                     let hot = m.hovered == Some(i);
                     if hot {
-                        fill_rounded_rect(&mut pm, r.x + 5.0, y, r.w - 10.0, MENU_ITEM_H, 6.0, dp.accent);
+                        fill_rounded_rect(
+                            &mut pm,
+                            r.x + 5.0,
+                            y,
+                            r.w - 10.0,
+                            MENU_ITEM_H,
+                            6.0,
+                            dp.accent,
+                        );
                     }
-                    fonts.draw_text(&mut pm, label, r.x + 14.0, y + 3.5, 13.0, if hot { dp.on_accent } else { dp.text }, false);
+                    fonts.draw_text(
+                        &mut pm,
+                        label,
+                        r.x + 14.0,
+                        y + 3.5,
+                        13.0,
+                        if hot { dp.on_accent } else { dp.text },
+                        false,
+                    );
                 }
             }
 
@@ -4518,17 +6638,64 @@ impl MacShell {
                     let r = t.rect;
                     if t.add {
                         draw_glass_panel(&mut pm, r.x, r.y, r.w, r.h, r.w * 0.5, false);
-                        fonts.draw_text_centered(&mut pm, "+", r.x + r.w * 0.5, r.y + r.h * 0.5 - 14.0, 26.0, if t.hover { p.accent } else { p.text }, false);
+                        fonts.draw_text_centered(
+                            &mut pm,
+                            "+",
+                            r.x + r.w * 0.5,
+                            r.y + r.h * 0.5 - 14.0,
+                            26.0,
+                            if t.hover { p.accent } else { p.text },
+                            false,
+                        );
                         continue;
                     }
                     // A frosted piece of the wallpaper, like a desktop seen from afar
                     crate::theme::fill_wallpaper_frosted(&mut pm, r.x, r.y, r.w, r.h, 10.0);
-                    if t.hover { fill_rounded_rect(&mut pm, r.x, r.y, r.w, r.h, 10.0, rgba(255, 255, 255, 60)); }
-                    stroke_rounded_rect(&mut pm, r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0, 9.5, if t.current { 2.5 } else { 1.0 }, if t.current { p.accent } else { rgba(255, 255, 255, 140) });
+                    if t.hover {
+                        fill_rounded_rect(
+                            &mut pm,
+                            r.x,
+                            r.y,
+                            r.w,
+                            r.h,
+                            10.0,
+                            rgba(255, 255, 255, 60),
+                        );
+                    }
+                    stroke_rounded_rect(
+                        &mut pm,
+                        r.x + 0.5,
+                        r.y + 0.5,
+                        r.w - 1.0,
+                        r.h - 1.0,
+                        9.5,
+                        if t.current { 2.5 } else { 1.0 },
+                        if t.current {
+                            p.accent
+                        } else {
+                            rgba(255, 255, 255, 140)
+                        },
+                    );
                     // Below the tile: window thumbnails cover its inside
                     let pill = R::new(r.x + 14.0, r.y + r.h + 4.0, r.w - 28.0, 20.0);
-                    fill_rounded_rect(&mut pm, pill.x, pill.y, pill.w, pill.h, 10.0, rgba(0, 0, 0, 80));
-                    fonts.draw_text_centered(&mut pm, &t.label, pill.x + pill.w * 0.5, pill.y + 3.0, 11.5, Color::WHITE, true);
+                    fill_rounded_rect(
+                        &mut pm,
+                        pill.x,
+                        pill.y,
+                        pill.w,
+                        pill.h,
+                        10.0,
+                        rgba(0, 0, 0, 80),
+                    );
+                    fonts.draw_text_centered(
+                        &mut pm,
+                        &t.label,
+                        pill.x + pill.w * 0.5,
+                        pill.y + 3.0,
+                        11.5,
+                        Color::WHITE,
+                        true,
+                    );
                     if let Some(mode) = t.mode {
                         let mp = crate::mission::mode_pill_rect(r);
                         let active = mode != crate::space_layout::SpaceMode::Free;
@@ -4539,35 +6706,107 @@ impl MacShell {
                             (false, false) => rgba(0, 0, 0, 96),
                         };
                         fill_rounded_rect(&mut pm, mp.x, mp.y, mp.w, mp.h, mp.h * 0.5, bg);
-                        let fg = if active { p.on_accent } else { rgba(255, 255, 255, 228) };
+                        let fg = if active {
+                            p.on_accent
+                        } else {
+                            rgba(255, 255, 255, 228)
+                        };
                         let label = mode.short_label();
                         let tw = fonts.measure_text(label, 11.0, true);
                         let gx = mp.x + (mp.w - (15.0 + tw)) * 0.5;
-                        crate::theme::draw_space_mode_icon(&mut pm, gx + 5.5, mp.y + mp.h * 0.5, 0.78, fg, mode);
+                        crate::theme::draw_space_mode_icon(
+                            &mut pm,
+                            gx + 5.5,
+                            mp.y + mp.h * 0.5,
+                            0.78,
+                            fg,
+                            mode,
+                        );
                         fonts.draw_text(&mut pm, label, gx + 15.0, mp.y + 2.5, 11.0, fg, true);
                     }
                     if t.removable {
                         let c = R::new(r.x - 7.0, r.y - 7.0, 22.0, 22.0);
                         if crate::glass::live_glass_active() {
-                            fill_rounded_rect(&mut pm, c.x, c.y + 1.5, c.w, c.h, c.w * 0.5, rgba(0, 0, 0, 32));
-                            fill_rounded_rect(&mut pm, c.x, c.y, c.w, c.h, c.w * 0.5, p.glass_fill_strong);
-                            stroke_rounded_rect(&mut pm, c.x + 0.75, c.y + 0.75, c.w - 1.5, c.h - 1.5, c.w * 0.5 - 0.75, 1.0, p.glass_edge);
-                            stroke_rounded_rect(&mut pm, c.x - 0.25, c.y - 0.25, c.w + 0.5, c.h + 0.5, c.w * 0.5 + 0.25, 0.5, p.glass_outline);
+                            fill_rounded_rect(
+                                &mut pm,
+                                c.x,
+                                c.y + 1.5,
+                                c.w,
+                                c.h,
+                                c.w * 0.5,
+                                rgba(0, 0, 0, 32),
+                            );
+                            fill_rounded_rect(
+                                &mut pm,
+                                c.x,
+                                c.y,
+                                c.w,
+                                c.h,
+                                c.w * 0.5,
+                                p.glass_fill_strong,
+                            );
+                            stroke_rounded_rect(
+                                &mut pm,
+                                c.x + 0.75,
+                                c.y + 0.75,
+                                c.w - 1.5,
+                                c.h - 1.5,
+                                c.w * 0.5 - 0.75,
+                                1.0,
+                                p.glass_edge,
+                            );
+                            stroke_rounded_rect(
+                                &mut pm,
+                                c.x - 0.25,
+                                c.y - 0.25,
+                                c.w + 0.5,
+                                c.h + 0.5,
+                                c.w * 0.5 + 0.25,
+                                0.5,
+                                p.glass_outline,
+                            );
                         } else {
                             draw_glass_panel(&mut pm, c.x, c.y, c.w, c.h, c.w * 0.5, true);
                         }
-                        fonts.draw_text_centered(&mut pm, "×", c.x + c.w * 0.5, c.y + 2.0, 14.0, if t.remove_hover { p.text } else { p.text_secondary }, true);
+                        fonts.draw_text_centered(
+                            &mut pm,
+                            "×",
+                            c.x + c.w * 0.5,
+                            c.y + 2.0,
+                            14.0,
+                            if t.remove_hover {
+                                p.text
+                            } else {
+                                p.text_secondary
+                            },
+                            true,
+                        );
                     }
                     // Larvis's desktop in front is large below: its tile keeps his sign
                     if t.larvis && t.current {
-                        draw_larvis_desktop_icon(&mut pm, r.x + r.w * 0.5, r.y + r.h * 0.5, Color::WHITE, rgba(0, 0, 0, 255), false);
+                        draw_larvis_desktop_icon(
+                            &mut pm,
+                            r.x + r.w * 0.5,
+                            r.y + r.h * 0.5,
+                            Color::WHITE,
+                            rgba(0, 0, 0, 255),
+                            false,
+                        );
                     }
                     // The current desktop's windows are large below; others get thumbnails
                     if t.current && t.windows > 0 {
                         let n = t.windows.min(9);
                         for i in 0..n {
                             let x = r.x + r.w * 0.5 - (n as f32 - 1.0) * 6.0 + i as f32 * 12.0;
-                            fill_rounded_rect(&mut pm, x - 4.0, r.y + 22.0, 8.0, 8.0, 2.0, rgba(255, 255, 255, 210));
+                            fill_rounded_rect(
+                                &mut pm,
+                                x - 4.0,
+                                r.y + 22.0,
+                                8.0,
+                                8.0,
+                                2.0,
+                                rgba(255, 255, 255, 210),
+                            );
                         }
                     }
                 }
@@ -4577,26 +6816,89 @@ impl MacShell {
                 Self::draw_calendar(&mut pm, fonts, *cal, *year, *month, *today, center_hover);
                 let r = *r;
                 draw_glass_panel(&mut pm, r.x, r.y, r.w, r.h, 18.0, false);
-                fonts.draw_text(&mut pm, "Уведомления", r.x + 16.0, r.y + 12.0, 15.0, p.text, true);
+                fonts.draw_text(
+                    &mut pm,
+                    "Уведомления",
+                    r.x + 16.0,
+                    r.y + 12.0,
+                    15.0,
+                    p.text,
+                    true,
+                );
                 if rows.is_empty() {
-                    fonts.draw_text_centered(&mut pm, "Нет уведомлений", r.x + r.w * 0.5, r.y + 66.0, 13.0, p.text_secondary, false);
+                    fonts.draw_text_centered(
+                        &mut pm,
+                        "Нет уведомлений",
+                        r.x + r.w * 0.5,
+                        r.y + 66.0,
+                        13.0,
+                        p.text_secondary,
+                        false,
+                    );
                 }
                 if let Some(c) = clear {
                     let hot = center_hover == Some(CenterHit::ClearAll);
-                    fonts.draw_text_right(&mut pm, "Очистить все", c.x + c.w, c.y + 4.0, 12.0, if hot { p.accent } else { p.text_secondary }, false);
+                    fonts.draw_text_right(
+                        &mut pm,
+                        "Очистить все",
+                        c.x + c.w,
+                        c.y + 4.0,
+                        12.0,
+                        if hot { p.accent } else { p.text_secondary },
+                        false,
+                    );
                 }
                 for (rr, row) in rows {
                     let rr = *rr;
                     match row {
                         CenterItem::Group(i, label) => {
-                            fonts.draw_text_clipped(&mut pm, label, rr.x + 6.0, rr.y + 6.0, rr.w - 40.0, 12.0, with_alpha(p.text, 0.90), true);
+                            fonts.draw_text_clipped(
+                                &mut pm,
+                                label,
+                                rr.x + 6.0,
+                                rr.y + 6.0,
+                                rr.w - 40.0,
+                                12.0,
+                                with_alpha(p.text, 0.90),
+                                true,
+                            );
                             let hot = center_hover == Some(CenterHit::ClearGroup(*i));
-                            if hot { fill_rounded_rect(&mut pm, rr.x + rr.w - 24.0, rr.y + 3.0, 20.0, 20.0, 10.0, p.control_fill); }
-                            fonts.draw_text_centered(&mut pm, "×", rr.x + rr.w - 14.0, rr.y + 4.0, 14.0, if hot { p.text } else { p.text_secondary }, true);
+                            if hot {
+                                fill_rounded_rect(
+                                    &mut pm,
+                                    rr.x + rr.w - 24.0,
+                                    rr.y + 3.0,
+                                    20.0,
+                                    20.0,
+                                    10.0,
+                                    p.control_fill,
+                                );
+                            }
+                            fonts.draw_text_centered(
+                                &mut pm,
+                                "×",
+                                rr.x + rr.w - 14.0,
+                                rr.y + 4.0,
+                                14.0,
+                                if hot { p.text } else { p.text_secondary },
+                                true,
+                            );
                         }
                         CenterItem::Card(i, t) => {
-                            let hover = match center_hover { Some(CenterHit::Card(j, part)) if j == *i => Some(part), _ => None };
-                            Self::draw_toast(&mut pm, fonts, icons, t, rr, hover, &Self::posted_label(t), false);
+                            let hover = match center_hover {
+                                Some(CenterHit::Card(j, part)) if j == *i => Some(part),
+                                _ => None,
+                            };
+                            Self::draw_toast(
+                                &mut pm,
+                                fonts,
+                                icons,
+                                t,
+                                rr,
+                                hover,
+                                &Self::posted_label(t),
+                                false,
+                            );
                         }
                     }
                 }
@@ -4606,23 +6908,62 @@ impl MacShell {
         });
     }
 
-    fn draw_calendar(pm: &mut PixmapMut, fonts: &mut FontSystem, r: R, year: i32, month: u32, today: Option<u32>, hover: Option<CenterHit>) {
+    fn draw_calendar(
+        pm: &mut PixmapMut,
+        fonts: &mut FontSystem,
+        r: R,
+        year: i32,
+        month: u32,
+        today: Option<u32>,
+        hover: Option<CenterHit>,
+    ) {
         let p = palette();
         draw_glass_panel(pm, r.x, r.y, r.w, r.h, 18.0, false);
         let [prev, next, title] = Self::calendar_buttons(r);
-        let title_ink = if hover == Some(CenterHit::Month(0)) && today.is_none() { p.accent } else { p.text };
-        let name = format!("{} {year}", feather_ui::i18n::tr_static(MONTHS[month as usize - 1]));
-        fonts.draw_text(pm, &name, title.0.x + 8.0, r.y + 14.0, 15.0, title_ink, true);
+        let title_ink = if hover == Some(CenterHit::Month(0)) && today.is_none() {
+            p.accent
+        } else {
+            p.text
+        };
+        let name = format!(
+            "{} {year}",
+            feather_ui::i18n::tr_static(MONTHS[month as usize - 1])
+        );
+        fonts.draw_text(
+            pm,
+            &name,
+            title.0.x + 8.0,
+            r.y + 14.0,
+            15.0,
+            title_ink,
+            true,
+        );
         for (b, delta) in [prev, next] {
             if hover == Some(CenterHit::Month(delta)) {
                 fill_rounded_rect(pm, b.x, b.y, b.w, b.h, 13.0, p.control_fill);
             }
-            fonts.draw_text_centered(pm, if delta < 0 { "‹" } else { "›" }, b.x + b.w * 0.5, b.y + 1.0, 20.0, p.text, false);
+            fonts.draw_text_centered(
+                pm,
+                if delta < 0 { "‹" } else { "›" },
+                b.x + b.w * 0.5,
+                b.y + 1.0,
+                20.0,
+                p.text,
+                false,
+            );
         }
         let cell = (r.w - 24.0) / 7.0;
         let cx = |col: usize| r.x + 12.0 + cell * (col as f32 + 0.5);
         for (col, day) in WEEKDAYS.iter().enumerate() {
-            fonts.draw_text_centered(pm, day, cx(col), r.y + 46.0, 11.0, with_alpha(p.text, 0.88), true);
+            fonts.draw_text_centered(
+                pm,
+                day,
+                cx(col),
+                r.y + 46.0,
+                11.0,
+                with_alpha(p.text, 0.88),
+                true,
+            );
         }
         for (i, (day, inside)) in month_grid(year, month).into_iter().enumerate() {
             let (col, row) = (i % 7, i / 7);
@@ -4632,7 +6973,13 @@ impl MacShell {
                 fill_circle(pm, cx(col), cy + CALENDAR_ROW_H * 0.5, 12.0, p.accent);
                 fonts.draw_text_centered(pm, &label, cx(col), cy + 6.0, 13.0, p.on_accent, true);
             } else {
-                let ink = if !inside { p.text_tertiary } else if col >= 5 { p.text_secondary } else { p.text };
+                let ink = if !inside {
+                    p.text_tertiary
+                } else if col >= 5 {
+                    p.text_secondary
+                } else {
+                    p.text
+                };
                 fonts.draw_text_centered(pm, &label, cx(col), cy + 6.0, 13.0, ink, false);
             }
         }
@@ -4641,10 +6988,18 @@ impl MacShell {
     // ───────────────────────── App switcher (Alt+Tab) ─────────────────────────
 
     fn switcher_geometry(&self, count: usize) -> (f32, R) {
-        let cell = ((self.screen_w as f32 - 108.0) / count.max(1) as f32).clamp(40.0,96.0);
-        let w = (28.0 + cell*count as f32).ceil();
+        let cell = ((self.screen_w as f32 - 108.0) / count.max(1) as f32).clamp(40.0, 96.0);
+        let w = (28.0 + cell * count as f32).ceil();
         let h = (14.0 + cell + 34.0).ceil();
-        (cell,R::new(((self.screen_w as f32-w)*0.5).round(),((self.screen_h as f32-h)*0.5).round(),w,h))
+        (
+            cell,
+            R::new(
+                ((self.screen_w as f32 - w) * 0.5).round(),
+                ((self.screen_h as f32 - h) * 0.5).round(),
+                w,
+                h,
+            ),
+        )
     }
     pub fn open_switcher(&mut self, items: Vec<SwitcherItem>, reverse: bool) {
         if items.is_empty() {
@@ -4670,19 +7025,25 @@ impl MacShell {
     pub fn switcher_step(&mut self, delta: i32) {
         if let Some(sw) = self.switcher.as_mut() {
             let n = sw.items.len() as i32;
-            if n == 0 { return; }
+            if n == 0 {
+                return;
+            }
             sw.selected = ((sw.selected as i32 + delta).rem_euclid(n)) as usize;
             sw.visible = true;
             self.switcher_dirty = true;
         }
     }
 
-    pub fn switcher_hit(&self,x:f64,y:f64)->Option<usize>{
-        let sw=self.switcher.as_ref().filter(|s|s.visible)?;
-        let n=sw.items.len();if n==0{return None;}
-        let (cell,rect)=self.switcher_geometry(n);
-        let (x,y)=(x as f32-rect.x-14.0,y as f32-rect.y-14.0);
-        (x>=0.0&&x<cell*n as f32&&y>=0.0&&y<cell).then_some((x.max(0.0)/cell) as usize)
+    pub fn switcher_hit(&self, x: f64, y: f64) -> Option<usize> {
+        let sw = self.switcher.as_ref().filter(|s| s.visible)?;
+        let n = sw.items.len();
+        if n == 0 {
+            return None;
+        }
+        let (cell, rect) = self.switcher_geometry(n);
+        let (x, y) = (x as f32 - rect.x - 14.0, y as f32 - rect.y - 14.0);
+        (x >= 0.0 && x < cell * n as f32 && y >= 0.0 && y < cell)
+            .then_some((x.max(0.0) / cell) as usize)
     }
 
     pub fn ensure_switcher_rendered(&mut self, fonts: &mut FontSystem) {
@@ -4695,9 +7056,9 @@ impl MacShell {
         self.switcher_dirty = false;
 
         let pad = 14.0;
-        let (cell,rect) = self.switcher_geometry(sw.items.len());
+        let (cell, rect) = self.switcher_geometry(sw.items.len());
         let icon = cell - 18.0;
-        let (w,h) = (rect.w,rect.h);
+        let (w, h) = (rect.w, rect.h);
         let (pw, ph) = (to_phys(w as i32), to_phys(h as i32));
         if self.switcher_rect.w != w || self.switcher_rect.h != h {
             self.switcher_buffer = new_buffer(pw, ph);
@@ -4718,15 +7079,42 @@ impl MacShell {
                     let cx = pad + i as f32 * cell;
                     if i == selected {
                         fill_rounded_rect(&mut pm, cx, pad, cell, cell, 16.0, p.control_fill);
-                        stroke_rounded_rect(&mut pm, cx, pad, cell, cell, 16.0, 0.5, p.glass_outline);
+                        stroke_rounded_rect(
+                            &mut pm,
+                            cx,
+                            pad,
+                            cell,
+                            cell,
+                            16.0,
+                            0.5,
+                            p.glass_outline,
+                        );
                     }
-                    draw_any_icon(&mut pm, fonts, icons, &item.icon, &item.label, cx + 9.0, pad + 9.0, icon);
+                    draw_any_icon(
+                        &mut pm,
+                        fonts,
+                        icons,
+                        &item.icon,
+                        &item.label,
+                        cx + 9.0,
+                        pad + 9.0,
+                        icon,
+                    );
                 }
                 let label = &items[selected].label;
                 let center = pad + selected as f32 * cell + cell * 0.5;
                 let lw = fonts.measure_text(label, 13.0, false).min(w - 20.0);
                 let lx = (center - lw * 0.5).clamp(10.0, w - lw - 10.0);
-                fonts.draw_text_clipped(&mut pm, label, lx, pad + cell + 8.0, w - 20.0, 13.0, p.text, false);
+                fonts.draw_text_clipped(
+                    &mut pm,
+                    label,
+                    lx,
+                    pad + cell + 8.0,
+                    w - 20.0,
+                    13.0,
+                    p.text,
+                    false,
+                );
             }
             Result::<_, ()>::Ok(vec![Rectangle::from_size((pw, ph).into())])
         });
@@ -4739,26 +7127,59 @@ mod dock_tests {
     use std::time::Duration;
 
     fn item(target: DockTarget) -> DockItem {
-        DockItem { target, label: "Test".into(), icon: AppIcon { kind: crate::apps::IconKind::Terminal, name: None }, windows: 1, minimized: 0, pinned: true }
+        DockItem {
+            target,
+            label: "Test".into(),
+            icon: AppIcon {
+                kind: crate::apps::IconKind::Terminal,
+                name: None,
+            },
+            windows: 1,
+            minimized: 0,
+            pinned: true,
+        }
     }
 
     fn switch_items(n: u64) -> Vec<SwitcherItem> {
-        (0..n).map(|id| SwitcherItem {key:AppKey::Window(id),window_id:id,label:format!("Fixture {id}"),icon:AppIcon {kind:crate::apps::IconKind::GenericApp,name:None}}).collect()
+        (0..n)
+            .map(|id| SwitcherItem {
+                key: AppKey::Window(id),
+                window_id: id,
+                label: format!("Fixture {id}"),
+                icon: AppIcon {
+                    kind: crate::apps::IconKind::GenericApp,
+                    name: None,
+                },
+            })
+            .collect()
     }
     #[test]
     fn switcher_hit_uses_current_layout_and_first_frame_has_real_pixels() {
-        let mut shell=MacShell::new(1440,900);let mut fonts=FontSystem::new();
-        shell.open_switcher(switch_items(3),false);shell.switcher.as_mut().unwrap().visible=true;
-        let (cell,r)=shell.switcher_geometry(3);
-        shell.switcher_rect=R::new(1.0,2.0,1.0,1.0);
-        assert_eq!(shell.switcher_hit((r.x+14.0+cell*1.5) as f64,(r.y+14.0+cell*0.5) as f64),Some(1));
+        let mut shell = MacShell::new(1440, 900);
+        let mut fonts = FontSystem::new();
+        shell.open_switcher(switch_items(3), false);
+        shell.switcher.as_mut().unwrap().visible = true;
+        let (cell, r) = shell.switcher_geometry(3);
+        shell.switcher_rect = R::new(1.0, 2.0, 1.0, 1.0);
+        assert_eq!(
+            shell.switcher_hit(
+                (r.x + 14.0 + cell * 1.5) as f64,
+                (r.y + 14.0 + cell * 0.5) as f64
+            ),
+            Some(1)
+        );
         shell.ensure_switcher_rendered(&mut fonts);
-        assert_eq!(shell.switcher_rect.w,r.w);
-        let expected=(to_phys(r.w as i32)*to_phys(r.h as i32)*4) as usize;
-        shell.switcher_buffer.render().draw(|pixels| {
-            assert_eq!(pixels.len(),expected);assert!(pixels.iter().any(|v|*v!=0));
-            Ok::<_,()>(Vec::new())
-        }).unwrap();
+        assert_eq!(shell.switcher_rect.w, r.w);
+        let expected = (to_phys(r.w as i32) * to_phys(r.h as i32) * 4) as usize;
+        shell
+            .switcher_buffer
+            .render()
+            .draw(|pixels| {
+                assert_eq!(pixels.len(), expected);
+                assert!(pixels.iter().any(|v| *v != 0));
+                Ok::<_, ()>(Vec::new())
+            })
+            .unwrap();
     }
 
     #[test]
@@ -4786,51 +7207,74 @@ mod dock_tests {
                     shell.ensure_dock_rendered(&mut fonts);
                     let slot = &shell.dock_slots[3];
                     assert!((slot.x + slot.size * 0.5 - center).abs() < 0.01);
-                    assert_eq!(shell.dock_target_at(point.0, point.1).map(|(t, _)| t), Some(DockTarget::App(3)));
+                    assert_eq!(
+                        shell.dock_target_at(point.0, point.1).map(|(t, _)| t),
+                        Some(DockTarget::App(3))
+                    );
                 }
             }
         }
     }
 
     fn bounce(started: Instant) -> Bounce {
-        Bounce { target: DockTarget::App(0), app: 0, started, first_new_window: 1,
-            finish_at: None, buffer: new_buffer(1, 1), px: 1 }
+        Bounce {
+            target: DockTarget::App(0),
+            app: 0,
+            started,
+            first_new_window: 1,
+            finish_at: None,
+            buffer: new_buffer(1, 1),
+            px: 1,
+        }
     }
 
     #[test]
     fn dock_menu_freezes_magnification_and_follows_the_icon_after() {
         let mut fonts = FontSystem::new();
-        let mut shell = MacShell::new(1440,900);
-        shell.set_dock_items((0..9).map(|i|item(DockTarget::App(i))).collect());
+        let mut shell = MacShell::new(1440, 900);
+        shell.set_dock_items((0..9).map(|i| item(DockTarget::App(i))).collect());
         shell.ensure_dock_rendered(&mut fonts);
-        let s=&shell.dock_slots[3];
-        let (ox,oy)=shell.dock_origin();
-        shell.update_pointer_hover((ox+s.x+s.size*0.5) as f64,(oy+s.y+s.size*0.5) as f64);
+        let s = &shell.dock_slots[3];
+        let (ox, oy) = shell.dock_origin();
+        shell.update_pointer_hover(
+            (ox + s.x + s.size * 0.5) as f64,
+            (oy + s.y + s.size * 0.5) as f64,
+        );
         shell.ensure_dock_rendered(&mut fonts);
-        let (x,y,size)=shell.dock_slot_global(DockTarget::App(3)).unwrap();
-        shell.open_dock_menu(DockTarget::App(3),R::new(x,y,size,size),vec![("Open".into(),DockMenuAction::Open)],&mut fonts);
-        let before=shell.dock_menu.as_ref().unwrap().rect;
+        let (x, y, size) = shell.dock_slot_global(DockTarget::App(3)).unwrap();
+        shell.open_dock_menu(
+            DockTarget::App(3),
+            R::new(x, y, size, size),
+            vec![("Open".into(), DockMenuAction::Open)],
+            &mut fonts,
+        );
+        let before = shell.dock_menu.as_ref().unwrap().rect;
         // Moving to the menu (or anywhere) keeps the Dock magnified and the menu in place
-        shell.update_pointer_hover((before.x+before.w*0.5) as f64,(before.y+5.0) as f64);
-        shell.update_pointer_hover(20.0,60.0);
+        shell.update_pointer_hover((before.x + before.w * 0.5) as f64, (before.y + 5.0) as f64);
+        shell.update_pointer_hover(20.0, 60.0);
         shell.ensure_dock_rendered(&mut fonts);
-        assert_eq!(before,shell.dock_menu.as_ref().unwrap().rect);
+        assert_eq!(before, shell.dock_menu.as_ref().unwrap().rect);
         // The Dock still changes under an open menu (here: magnification gone), the menu follows
-        shell.dock_cursor_x=None;
-        shell.dock_dirty=true;
+        shell.dock_cursor_x = None;
+        shell.dock_dirty = true;
         shell.ensure_dock_rendered(&mut fonts);
-        let (x,y,size)=shell.dock_slot_global(DockTarget::App(3)).unwrap();
-        let rect=shell.dock_menu.as_ref().unwrap().rect;
-        assert_ne!(before,rect);
-        assert!((rect.y+rect.h+10.0-y).abs()<0.01);
-        assert!((rect.x+rect.w*0.5-x-size*0.5).abs()<0.01);
+        let (x, y, size) = shell.dock_slot_global(DockTarget::App(3)).unwrap();
+        let rect = shell.dock_menu.as_ref().unwrap().rect;
+        assert_ne!(before, rect);
+        assert!((rect.y + rect.h + 10.0 - y).abs() < 0.01);
+        assert!((rect.x + rect.w * 0.5 - x - size * 0.5).abs() < 0.01);
         assert!(shell.overlay_dirty);
         // A desktop context menu has a pointer anchor and must stay where it opened.
-        shell.open_context_menu(vec![("Open".into(),DockMenuAction::Open)],300.0,400.0,&mut fonts);
-        let rect=shell.dock_menu.as_ref().unwrap().rect;
-        shell.dock_dirty=true;
+        shell.open_context_menu(
+            vec![("Open".into(), DockMenuAction::Open)],
+            300.0,
+            400.0,
+            &mut fonts,
+        );
+        let rect = shell.dock_menu.as_ref().unwrap().rect;
+        shell.dock_dirty = true;
         shell.ensure_dock_rendered(&mut fonts);
-        assert_eq!(rect,shell.dock_menu.as_ref().unwrap().rect);
+        assert_eq!(rect, shell.dock_menu.as_ref().unwrap().rect);
     }
 
     #[test]
@@ -4857,19 +7301,35 @@ mod dock_tests {
         shell.set_dock_items(items);
         shell.ensure_dock_rendered(&mut fonts);
 
-        assert!(shell.dock_fit_scale() < 1.0, "36 items must shrink to fit 1440px width");
+        assert!(
+            shell.dock_fit_scale() < 1.0,
+            "36 items must shrink to fit 1440px width"
+        );
         assert!(shell.dock_bar.x >= 5.9 && shell.dock_bar.x + shell.dock_bar.w <= 1434.1);
         assert_eq!(shell.dock_slots.len(), 36);
         let first = shell.dock_slots.first().unwrap().clone();
         let last = shell.dock_slots.last().unwrap().clone();
-        assert!(first.x >= shell.dock_bar.x && last.x + last.size <= shell.dock_bar.x + shell.dock_bar.w + 0.1);
+        assert!(
+            first.x >= shell.dock_bar.x
+                && last.x + last.size <= shell.dock_bar.x + shell.dock_bar.w + 0.1
+        );
         let (ox, oy) = shell.dock_origin();
         assert_eq!(
-            shell.dock_target_at((ox + first.x + first.size * 0.5) as f64, (oy + first.y + first.size * 0.5) as f64).map(|(t, _)| t),
+            shell
+                .dock_target_at(
+                    (ox + first.x + first.size * 0.5) as f64,
+                    (oy + first.y + first.size * 0.5) as f64
+                )
+                .map(|(t, _)| t),
             Some(DockTarget::App(0))
         );
         assert_eq!(
-            shell.dock_target_at((ox + last.x + last.size * 0.5) as f64, (oy + last.y + last.size * 0.5) as f64).map(|(t, _)| t),
+            shell
+                .dock_target_at(
+                    (ox + last.x + last.size * 0.5) as f64,
+                    (oy + last.y + last.size * 0.5) as f64
+                )
+                .map(|(t, _)| t),
             Some(DockTarget::Trash)
         );
 
@@ -4902,7 +7362,10 @@ mod dock_tests {
         let red_at_hovered = |shell: &mut MacShell| {
             let slot = shell.dock_slots[2].clone();
             let (bw, _) = shell.dock_buffer_size();
-            let (px, py) = (to_phys((slot.x + slot.size * 0.5) as i32), to_phys((slot.y + slot.size * 0.5) as i32));
+            let (px, py) = (
+                to_phys((slot.x + slot.size * 0.5) as i32),
+                to_phys((slot.y + slot.size * 0.5) as i32),
+            );
             let mut red = false;
             let _ = shell.dock_buffer.render().draw(|d| {
                 let i = ((py * to_phys(bw) + px) * 4) as usize;
@@ -4915,27 +7378,50 @@ mod dock_tests {
         // No bucket image yet: the magnified icons stay on the CPU path
         shell.update_pointer_hover((x + size * 0.5) as f64, (y + size * 0.5) as f64);
         shell.ensure_dock_rendered(&mut fonts);
-        assert!(shell.dock_slots[2].size > dock_icon(), "the hovered icon is magnified");
+        assert!(
+            shell.dock_slots[2].size > dock_icon(),
+            "the hovered icon is magnified"
+        );
         assert!(shell.dock_gpu_icons.is_empty());
 
         let icon = item(DockTarget::App(0)).icon;
         for px in [64, 192, 320] {
             let mut pm = tiny_skia::Pixmap::new(px, px).unwrap();
             pm.fill(Color::from_rgba8(255, 0, 0, 255));
-            shell.icons.install(IconKey::new(&icon, "Test", px), Some(IconPixels::new(pm)));
+            shell
+                .icons
+                .install(IconKey::new(&icon, "Test", px), Some(IconPixels::new(pm)));
         }
         shell.dock_dirty = true;
         shell.ensure_dock_rendered(&mut fonts);
-        let magnified: Vec<_> = shell.dock_slots.iter().filter(|s| s.size != dock_icon()).collect();
+        let magnified: Vec<_> = shell
+            .dock_slots
+            .iter()
+            .filter(|s| s.size != dock_icon())
+            .collect();
         assert!(!magnified.is_empty());
         assert_eq!(shell.dock_gpu_icons.len(), magnified.len());
         for (slot, (r, key)) in magnified.iter().zip(&shell.dock_gpu_icons) {
             assert_eq!(*r, R::new(slot.x, slot.y, slot.size, slot.size));
-            assert!(key.px as f32 >= slot.size * ui_scale(), "the bucket covers the drawn size");
+            assert!(
+                key.px as f32 >= slot.size * ui_scale(),
+                "the bucket covers the drawn size"
+            );
         }
         assert!(!shell.dock_icon_uploads.is_empty());
-        assert!(shell.dock_icon_uploads.iter().all(|(k, _)| shell.dock_icon_uploads.iter().filter(|(o, _)| o == k).count() == 1), "each texture is uploaded once");
-        assert!(!red_at_hovered(&mut shell), "the shelf buffer leaves the hovered icon to the GPU");
+        assert!(
+            shell.dock_icon_uploads.iter().all(|(k, _)| shell
+                .dock_icon_uploads
+                .iter()
+                .filter(|(o, _)| o == k)
+                .count()
+                == 1),
+            "each texture is uploaded once"
+        );
+        assert!(
+            !red_at_hovered(&mut shell),
+            "the shelf buffer leaves the hovered icon to the GPU"
+        );
 
         // After a failed upload the CPU paints them again
         shell.dock_gpu_failed = true;
@@ -4959,25 +7445,65 @@ mod appmenu_tests {
     use std::sync::Arc;
 
     fn node(id: i32, label: &str, children: Vec<MenuNode>) -> MenuNode {
-        MenuNode { id, label: label.into(), shortcut: String::new(), enabled: true, visible: true,
-            separator: false, checked: false, radio: false, submenu: !children.is_empty(), children }
+        MenuNode {
+            id,
+            label: label.into(),
+            shortcut: String::new(),
+            enabled: true,
+            visible: true,
+            separator: false,
+            checked: false,
+            radio: false,
+            submenu: !children.is_empty(),
+            children,
+        }
     }
     fn shell() -> MacShell {
         let mut shell = MacShell::new(1000, 700);
-        let mut disabled = node(3, "Disabled", vec![]); disabled.enabled = false;
-        let mut hidden = node(4, "Hidden", vec![]); hidden.visible = false;
-        let tree = node(0, "", vec![node(1, "File", vec![node(2, "Run", vec![]), disabled, hidden, node(5, "Nested", vec![node(6, "Child", vec![])])])]);
+        let mut disabled = node(3, "Disabled", vec![]);
+        disabled.enabled = false;
+        let mut hidden = node(4, "Hidden", vec![]);
+        hidden.visible = false;
+        let tree = node(
+            0,
+            "",
+            vec![node(
+                1,
+                "File",
+                vec![
+                    node(2, "Run", vec![]),
+                    disabled,
+                    hidden,
+                    node(5, "Nested", vec![node(6, "Child", vec![])]),
+                ],
+            )],
+        );
         shell.set_client_menu(7, Some(Arc::new(tree)));
-        shell.topbar_hits.push((40.0, 90.0, TopbarItem::Menu(TopMenu::Client(1))));
+        shell
+            .topbar_hits
+            .push((40.0, 90.0, TopbarItem::Menu(TopMenu::Client(1))));
         shell
     }
 
     fn incoming(id: u32, actions: &[(&str, &str)]) -> crate::notifications::Incoming {
         crate::notifications::Incoming {
-            id, replaces: false, app_name: "Test".into(), app_icon: String::new(), desktop_entry: String::new(),
-            image: None, summary: format!("N{id}"), body: "Тело".into(),
-            actions: actions.iter().map(|(k, l)| (k.to_string(), l.to_string())).collect(),
-            timeout: Some(crate::notifications::DEFAULT_TIMEOUT), critical: false, resident: false, transient: false, sound: None,
+            id,
+            replaces: false,
+            app_name: "Test".into(),
+            app_icon: String::new(),
+            desktop_entry: String::new(),
+            image: None,
+            summary: format!("N{id}"),
+            body: "Тело".into(),
+            actions: actions
+                .iter()
+                .map(|(k, l)| (k.to_string(), l.to_string()))
+                .collect(),
+            timeout: Some(crate::notifications::DEFAULT_TIMEOUT),
+            critical: false,
+            resident: false,
+            transient: false,
+            sound: None,
         }
     }
 
@@ -4987,17 +7513,30 @@ mod appmenu_tests {
         let registry = AppRegistry::new();
         let mut shell = MacShell::new(1000, 700);
         shell.toasts.clear();
-        for id in 1..=3 { shell.show_notification(incoming(id, &[]), &registry); }
-        assert_eq!(shell.toasts.iter().map(|t| t.id).collect::<Vec<_>>(), [3, 2, 1]);
+        for id in 1..=3 {
+            shell.show_notification(incoming(id, &[]), &registry);
+        }
+        assert_eq!(
+            shell.toasts.iter().map(|t| t.id).collect::<Vec<_>>(),
+            [3, 2, 1]
+        );
         let rects = shell.toast_rects();
-        assert!(rects[1].y >= rects[0].y + rects[0].h, "stacked without overlap");
+        assert!(
+            rects[1].y >= rects[0].y + rects[0].h,
+            "stacked without overlap"
+        );
         // Replacing keeps the place and emits nothing
-        let mut again = incoming(2, &[]); again.summary = "new".into(); again.replaces = true;
+        let mut again = incoming(2, &[]);
+        again.summary = "new".into();
+        again.replaces = true;
         shell.show_notification(again, &registry);
         assert_eq!(shell.toasts[1].title, "new");
         assert!(shell.notification_events.is_empty());
         // A fourth pushes the oldest into the center
-        shell.show_notification(incoming(4, &[("default", ""), ("reply", "Ответить")]), &registry);
+        shell.show_notification(
+            incoming(4, &[("default", ""), ("reply", "Ответить")]),
+            &registry,
+        );
         assert!(shell.notification_events.is_empty());
         assert_eq!(shell.history[0].id, 1);
         // Action button, then the default click on the body
@@ -5005,7 +7544,13 @@ mod appmenu_tests {
         assert!(r.h > TOAST_H);
         let (_, b) = MacShell::toast_button_rects(&shell.toasts[0], r)[0];
         shell.handle_pointer_click((b.x + 4.0) as f64, (b.y + 4.0) as f64, &registry);
-        assert_eq!(shell.notification_events, [NotificationEvent::Invoked(4, "reply".into()), NotificationEvent::Closed(4, Reason::Dismissed)]);
+        assert_eq!(
+            shell.notification_events,
+            [
+                NotificationEvent::Invoked(4, "reply".into()),
+                NotificationEvent::Closed(4, Reason::Dismissed)
+            ]
+        );
         shell.notification_events.clear();
         // Hover shows the close button; it dismisses without an action
         let r = shell.toast_rects()[0];
@@ -5013,12 +7558,18 @@ mod appmenu_tests {
         let c = MacShell::toast_close_rect(r);
         shell.update_pointer_hover((c.x + 10.0) as f64, (c.y + 10.0) as f64);
         shell.handle_pointer_click((c.x + 10.0) as f64, (c.y + 10.0) as f64, &registry);
-        assert_eq!(shell.notification_events, [NotificationEvent::Closed(3, Reason::Dismissed)]);
+        assert_eq!(
+            shell.notification_events,
+            [NotificationEvent::Closed(3, Reason::Dismissed)]
+        );
         shell.notification_events.clear();
         // Client close, unknown ids and own messages are silent
         assert!(shell.close_notification(2));
         assert!(!shell.close_notification(2) && !shell.close_notification(0));
-        assert_eq!(shell.notification_events, [NotificationEvent::Closed(2, Reason::Closed)]);
+        assert_eq!(
+            shell.notification_events,
+            [NotificationEvent::Closed(2, Reason::Closed)]
+        );
     }
 
     #[test]
@@ -5028,47 +7579,94 @@ mod appmenu_tests {
         let mut shell = MacShell::new(1000, 700);
         shell.toasts.clear();
         shell.show_notification(incoming(1, &[("default", "")]), &registry);
-        let mut other = incoming(2, &[]); other.app_name = "Other".into();
+        let mut other = incoming(2, &[]);
+        other.app_name = "Other".into();
         shell.show_notification(other, &registry);
-        let mut gone = incoming(3, &[]); gone.transient = true;
+        let mut gone = incoming(3, &[]);
+        gone.transient = true;
         shell.show_notification(gone, &registry);
         // Expired banners move to the center silently; a transient one closes
-        for t in &mut shell.toasts { t.created_at -= Duration::from_secs(60); }
+        for t in &mut shell.toasts {
+            t.created_at -= Duration::from_secs(60);
+        }
         shell.tick();
         assert!(shell.toasts.is_empty());
-        assert_eq!(shell.history.iter().map(|t| t.id).collect::<Vec<_>>(), [2, 1]);
-        assert_eq!(shell.notification_events, [NotificationEvent::Closed(3, Reason::Expired)]);
+        assert_eq!(
+            shell.history.iter().map(|t| t.id).collect::<Vec<_>>(),
+            [2, 1]
+        );
+        assert_eq!(
+            shell.notification_events,
+            [NotificationEvent::Closed(3, Reason::Expired)]
+        );
         shell.notification_events.clear();
         // While the center is open, new ones go straight into it
         shell.toggle_center();
         assert!(shell.center_open && shell.has_visible_overlay());
         shell.show_notification(incoming(4, &[]), &registry);
         assert!(shell.toasts.is_empty() && shell.history[0].id == 4);
-        assert_eq!(shell.center_rows(), [CenterRow::Group(0), CenterRow::Card(0), CenterRow::Card(2), CenterRow::Group(1), CenterRow::Card(1)]);
+        assert_eq!(
+            shell.center_rows(),
+            [
+                CenterRow::Group(0),
+                CenterRow::Card(0),
+                CenterRow::Card(2),
+                CenterRow::Group(1),
+                CenterRow::Card(1)
+            ]
+        );
         // Default click on a card invokes, removes and closes the center
         let (_, rows, _) = shell.center_layout();
-        let (r, _) = rows.iter().find(|(_, row)| *row == CenterRow::Card(2)).copied().unwrap();
+        let (r, _) = rows
+            .iter()
+            .find(|(_, row)| *row == CenterRow::Card(2))
+            .copied()
+            .unwrap();
         shell.update_pointer_hover((r.x + 150.0) as f64, (r.y + 40.0) as f64);
         shell.handle_pointer_click((r.x + 150.0) as f64, (r.y + 40.0) as f64, &registry);
-        assert_eq!(shell.notification_events, [NotificationEvent::Invoked(1, "default".into()), NotificationEvent::Closed(1, Reason::Dismissed)]);
+        assert_eq!(
+            shell.notification_events,
+            [
+                NotificationEvent::Invoked(1, "default".into()),
+                NotificationEvent::Closed(1, Reason::Dismissed)
+            ]
+        );
         assert!(!shell.center_open);
         shell.notification_events.clear();
         // Clear a group, then client close of the rest
         shell.toggle_center();
         let (_, rows, _) = shell.center_layout();
-        let (g, _) = rows.iter().find(|(_, row)| *row == CenterRow::Group(1)).copied().unwrap();
+        let (g, _) = rows
+            .iter()
+            .find(|(_, row)| *row == CenterRow::Group(1))
+            .copied()
+            .unwrap();
         shell.handle_pointer_click((g.x + g.w - 14.0) as f64, (g.y + 12.0) as f64, &registry);
-        assert_eq!(shell.notification_events, [NotificationEvent::Closed(2, Reason::Dismissed)]);
+        assert_eq!(
+            shell.notification_events,
+            [NotificationEvent::Closed(2, Reason::Dismissed)]
+        );
         assert!(shell.close_notification(4) && shell.history.is_empty());
         // A click outside closes it; history is bounded
         shell.handle_pointer_click(20.0, 400.0, &registry);
         assert!(!shell.center_open);
         shell.notification_events.clear();
         shell.dnd_enabled = true;
-        for id in 10..10 + MAX_HISTORY as u32 + 2 { shell.show_notification(incoming(id, &[]), &registry); }
-        assert!(shell.toasts.is_empty(), "do not disturb sends everything to the center");
+        for id in 10..10 + MAX_HISTORY as u32 + 2 {
+            shell.show_notification(incoming(id, &[]), &registry);
+        }
+        assert!(
+            shell.toasts.is_empty(),
+            "do not disturb sends everything to the center"
+        );
         assert_eq!(shell.history.len(), MAX_HISTORY);
-        assert_eq!(shell.notification_events, [NotificationEvent::Closed(10, Reason::Expired), NotificationEvent::Closed(11, Reason::Expired)]);
+        assert_eq!(
+            shell.notification_events,
+            [
+                NotificationEvent::Closed(10, Reason::Expired),
+                NotificationEvent::Closed(11, Reason::Expired)
+            ]
+        );
     }
 
     /// Six weeks from Monday; ‹ › page months across years and the title comes back to today
@@ -5076,7 +7674,10 @@ mod appmenu_tests {
     fn calendar_grid_and_month_paging() {
         // 1 October 2026 is a Thursday: the grid opens on Monday 28 September
         let grid = month_grid(2026, 10);
-        assert_eq!(&grid[..4], &[(28, false), (29, false), (30, false), (1, true)]);
+        assert_eq!(
+            &grid[..4],
+            &[(28, false), (29, false), (30, false), (1, true)]
+        );
         assert_eq!(grid[33], (31, true));
         assert_eq!(grid[41], (8, false));
         assert_eq!(shift_month(2026, 1, -1), (2025, 12));
@@ -5086,13 +7687,23 @@ mod appmenu_tests {
         let mut shell = MacShell::new(1000, 700);
         shell.toggle_center();
         let [prev, next, title] = MacShell::calendar_buttons(shell.calendar_rect());
-        let click = |shell: &mut MacShell, (r, _): (R, i32)| shell.handle_pointer_click((r.x + r.w * 0.5) as f64, (r.y + r.h * 0.5) as f64, &registry);
+        let click = |shell: &mut MacShell, (r, _): (R, i32)| {
+            shell.handle_pointer_click(
+                (r.x + r.w * 0.5) as f64,
+                (r.y + r.h * 0.5) as f64,
+                &registry,
+            )
+        };
         click(&mut shell, next);
         click(&mut shell, next);
         click(&mut shell, prev);
         assert!(shell.center_open, "calendar clicks keep the center open");
         assert_eq!(shell.calendar_offset, 1);
-        assert_eq!(shell.calendar_month().2, None, "today is not marked in another month");
+        assert_eq!(
+            shell.calendar_month().2,
+            None,
+            "today is not marked in another month"
+        );
         click(&mut shell, title);
         assert_eq!(shell.calendar_offset, 0);
         assert_eq!(shell.calendar_month().2, Some(Local::now().day()));
@@ -5109,7 +7720,9 @@ mod appmenu_tests {
         let registry = AppRegistry::new();
         let mut shell = MacShell::new(1000, 700);
         shell.toasts.clear();
-        let mut tg = incoming(1, &[]); tg.app_name = "Telegram".into(); tg.desktop_entry = "org.telegram.desktop".into();
+        let mut tg = incoming(1, &[]);
+        tg.app_name = "Telegram".into();
+        tg.desktop_entry = "org.telegram.desktop".into();
         shell.show_notification(tg.clone(), &registry);
         assert!(shell.notify_apps_changed);
         assert_eq!(shell.notify_apps.len(), 1);
@@ -5126,23 +7739,37 @@ mod appmenu_tests {
         shell.show_notification(tg.clone(), &registry);
         assert!(shell.toasts.iter().all(|t| t.id != 3) && shell.history[0].id == 3);
         // Critical still gets a banner
-        tg.id = 4; tg.critical = true;
+        tg.id = 4;
+        tg.critical = true;
         shell.show_notification(tg.clone(), &registry);
         assert_eq!(shell.toasts[0].id, 4);
         // Off: dropped, an existing one with that id disappears, the client is told
         shell.notify_apps[0].delivery = Delivery::Off;
-        tg.id = 2; tg.critical = false;
+        tg.id = 2;
+        tg.critical = false;
         shell.show_notification(tg, &registry);
         assert!(shell.toasts.iter().chain(&shell.history).all(|t| t.id != 2));
-        assert_eq!(shell.notification_events, [NotificationEvent::Closed(2, Reason::Dismissed)]);
+        assert_eq!(
+            shell.notification_events,
+            [NotificationEvent::Closed(2, Reason::Dismissed)]
+        );
         // Senders are bounded
-        for i in 0..100 { let mut n = incoming(100 + i, &[]); n.app_name = format!("App{i}"); shell.show_notification(n, &registry); }
+        for i in 0..100 {
+            let mut n = incoming(100 + i, &[]);
+            n.app_name = format!("App{i}");
+            shell.show_notification(n, &registry);
+        }
         assert_eq!(shell.notify_apps.len(), crate::notifications::MAX_APPS);
         assert_eq!(Delivery::Off.next(), Delivery::Banners);
         // Sounds: a new banner only, never for updates, quiet routes or with sounds off
         let mut shell = MacShell::new(1000, 700);
         shell.toasts.clear();
-        let chime = |id, replaces| { let mut n = incoming(id, &[]); n.sound = Some("/s.oga".into()); n.replaces = replaces; n };
+        let chime = |id, replaces| {
+            let mut n = incoming(id, &[]);
+            n.sound = Some("/s.oga".into());
+            n.replaces = replaces;
+            n
+        };
         shell.show_notification(chime(1, false), &registry);
         shell.show_notification(chime(1, true), &registry);
         shell.dnd_enabled = true;
@@ -5150,7 +7777,10 @@ mod appmenu_tests {
         shell.dnd_enabled = false;
         shell.notify_sounds = false;
         shell.show_notification(chime(3, false), &registry);
-        assert_eq!(shell.notification_events, [NotificationEvent::Sound("/s.oga".into())]);
+        assert_eq!(
+            shell.notification_events,
+            [NotificationEvent::Sound("/s.oga".into())]
+        );
     }
 
     #[test]
@@ -5171,7 +7801,8 @@ mod appmenu_tests {
         shell.update_dnd_schedule(22 * 60);
         assert!(shell.dnd_active(), "the next window applies again");
         // Manual on outlives the window; removing the schedule ends a scheduled state
-        shell.toggle_dnd(); shell.toggle_dnd();
+        shell.toggle_dnd();
+        shell.toggle_dnd();
         assert!(shell.dnd_enabled);
         shell.update_dnd_schedule(8 * 60);
         assert!(shell.dnd_active());
@@ -5192,7 +7823,15 @@ mod appmenu_tests {
         // A bright strip below the bar does not count
         let mut mixed = tiny_skia::Pixmap::new(40, 30).unwrap();
         mixed.fill(tiny_skia::Color::from_rgba8(15, 15, 30, 255));
-        mixed.fill_rect(tiny_skia::Rect::from_xywh(0.0, 3.0, 40.0, 27.0).unwrap(), &tiny_skia::Paint { shader: tiny_skia::Shader::SolidColor(tiny_skia::Color::WHITE), ..Default::default() }, tiny_skia::Transform::identity(), None);
+        mixed.fill_rect(
+            tiny_skia::Rect::from_xywh(0.0, 3.0, 40.0, 27.0).unwrap(),
+            &tiny_skia::Paint {
+                shader: tiny_skia::Shader::SolidColor(tiny_skia::Color::WHITE),
+                ..Default::default()
+            },
+            tiny_skia::Transform::identity(),
+            None,
+        );
         assert!(bar_luma(&mixed, 900) < 0.2);
 
         let dark = BarColors::for_background(true);
@@ -5247,12 +7886,20 @@ mod appmenu_tests {
             let prof = analyze_bar(preview.thumb.as_deref().unwrap(), 900);
             let dark_from_real = check_profile(crate::wallpaper::NAMES[i], prof);
             if i == 2 {
-                assert!(!dark_from_real, "Mountain Lake sky is bright: the light appearance uses dark text");
+                assert!(
+                    !dark_from_real,
+                    "Mountain Lake sky is bright: the light appearance uses dark text"
+                );
             }
             crate::theme::with_render_settings(1.0, Appearance::Dark, || {
                 let bar = BarColors::from_profile(prof);
-                let cr = wcag_contrast(0.93, veiled_luma(prof.mean, 0.047, bar.tint.alpha() * 0.90));
-                assert!(bar.dark && cr >= 4.5, "{}: dark appearance, white text contrast {cr:.2}", crate::wallpaper::NAMES[i]);
+                let cr =
+                    wcag_contrast(0.93, veiled_luma(prof.mean, 0.047, bar.tint.alpha() * 0.90));
+                assert!(
+                    bar.dark && cr >= 4.5,
+                    "{}: dark appearance, white text contrast {cr:.2}",
+                    crate::wallpaper::NAMES[i]
+                );
             });
             for look in [Appearance::Light, Appearance::Dark] {
                 crate::theme::with_render_settings(1.0, look, || {
@@ -5271,7 +7918,12 @@ mod appmenu_tests {
                         preview: preview.clone(),
                     });
                     let expected = look == Appearance::Dark || dark_from_real;
-                    assert_eq!(shell.bar_colors().dark, expected, "wrong polarity for {} ({look:?})", crate::wallpaper::NAMES[i]);
+                    assert_eq!(
+                        shell.bar_colors().dark,
+                        expected,
+                        "wrong polarity for {} ({look:?})",
+                        crate::wallpaper::NAMES[i]
+                    );
                 });
             }
         }
@@ -5286,7 +7938,9 @@ mod appmenu_tests {
         split.fill_rect(
             tiny_skia::Rect::from_xywh(32.0, 0.0, 32.0, 32.0).unwrap(),
             &tiny_skia::Paint {
-                shader: tiny_skia::Shader::SolidColor(tiny_skia::Color::from_rgba8(245, 245, 248, 255)),
+                shader: tiny_skia::Shader::SolidColor(tiny_skia::Color::from_rgba8(
+                    245, 245, 248, 255,
+                )),
                 ..Default::default()
             },
             tiny_skia::Transform::identity(),
@@ -5301,26 +7955,49 @@ mod appmenu_tests {
     #[test]
     #[ignore = "writes a contact sheet: FEATHER_MENUBAR_SHEET=/path.png cargo test --release menubar_contact_sheet -- --ignored"]
     fn menubar_contact_sheet() {
-        let Some(out) = std::env::var_os("FEATHER_MENUBAR_SHEET") else { return };
+        let Some(out) = std::env::var_os("FEATHER_MENUBAR_SHEET") else {
+            return;
+        };
         let (lw, lh, scale) = (1440, 900, 2.0f32);
         let (pw, ph) = ((lw as f32 * scale) as i32, (lh as f32 * scale) as i32);
         let crop_w = lw * scale as i32;
-        let (bar_h, menu_h) = ((TOP_BAR_HEIGHT as f32 * scale) as i32, (150.0 * scale) as i32);
+        let (bar_h, menu_h) = (
+            (TOP_BAR_HEIGHT as f32 * scale) as i32,
+            (150.0 * scale) as i32,
+        );
         let icon = |f: &dyn Fn(u32, u32) -> [u8; 4]| {
             let mut p = tiny_skia::Pixmap::new(40, 40).unwrap();
             for (i, px) in p.data_mut().chunks_exact_mut(4).enumerate() {
                 let c = f((i % 40) as u32, (i / 40) as u32);
                 let a = c[3] as u16;
-                px.copy_from_slice(&[(c[0] as u16 * a / 255) as u8, (c[1] as u16 * a / 255) as u8, (c[2] as u16 * a / 255) as u8, c[3]]);
+                px.copy_from_slice(&[
+                    (c[0] as u16 * a / 255) as u8,
+                    (c[1] as u16 * a / 255) as u8,
+                    (c[2] as u16 * a / 255) as u8,
+                    c[3],
+                ]);
             }
             Some(Arc::new(p))
         };
-        let ring = |rgb: [u8; 3]| move |x: u32, y: u32| {
-            let d = (((x as f32 - 19.5).powi(2) + (y as f32 - 19.5).powi(2)).sqrt() - 13.0).abs();
-            if d < 3.5 { [rgb[0], rgb[1], rgb[2], 255] } else { [0, 0, 0, 0] }
+        let ring = |rgb: [u8; 3]| {
+            move |x: u32, y: u32| {
+                let d =
+                    (((x as f32 - 19.5).powi(2) + (y as f32 - 19.5).powi(2)).sqrt() - 13.0).abs();
+                if d < 3.5 {
+                    [rgb[0], rgb[1], rgb[2], 255]
+                } else {
+                    [0, 0, 0, 0]
+                }
+            }
         };
-        let disc = |rgb: [u8; 3]| move |x: u32, y: u32| {
-            if ((x as f32 - 19.5).powi(2) + (y as f32 - 19.5).powi(2)).sqrt() < 17.0 { [rgb[0], rgb[1], rgb[2], 255] } else { [0, 0, 0, 0] }
+        let disc = |rgb: [u8; 3]| {
+            move |x: u32, y: u32| {
+                if ((x as f32 - 19.5).powi(2) + (y as f32 - 19.5).powi(2)).sqrt() < 17.0 {
+                    [rgb[0], rgb[1], rgb[2], 255]
+                } else {
+                    [0, 0, 0, 0]
+                }
+            }
         };
         let items: Vec<crate::tray::Item> = [
             ("white", icon(&ring([255, 255, 255]))),
@@ -5329,67 +8006,128 @@ mod appmenu_tests {
             ("telegram", icon(&disc([40, 160, 230]))),
             ("yellow", icon(&disc([250, 215, 40]))),
             ("navy", icon(&disc([20, 30, 80]))),
-        ].into_iter().map(|(k, pixels)| crate::tray::Item { key: k.into(), title: k.into(), icon_name: String::new(), pixels, menu_only: false, attention: false }).collect();
-        let mut sources: Vec<(String, Vec<u8>)> = (0..crate::wallpaper::COUNT).map(|i| {
-            let img = image::load_from_memory(crate::wallpaper::bundled_bytes(i)).unwrap()
-                .resize_to_fill(pw as u32, ph as u32, image::imageops::FilterType::Triangle).to_rgba8();
-            (crate::wallpaper::NAMES[i].to_string(), img.into_raw())
-        }).collect();
-        for theme in [WallpaperTheme::TahoeDay, WallpaperTheme::TahoeNight, WallpaperTheme::SequoiaMidnight, WallpaperTheme::FeatherCyan] {
+        ]
+        .into_iter()
+        .map(|(k, pixels)| crate::tray::Item {
+            key: k.into(),
+            title: k.into(),
+            icon_name: String::new(),
+            pixels,
+            menu_only: false,
+            attention: false,
+        })
+        .collect();
+        let mut sources: Vec<(String, Vec<u8>)> = (0..crate::wallpaper::COUNT)
+            .map(|i| {
+                let img = image::load_from_memory(crate::wallpaper::bundled_bytes(i))
+                    .unwrap()
+                    .resize_to_fill(pw as u32, ph as u32, image::imageops::FilterType::Triangle)
+                    .to_rgba8();
+                (crate::wallpaper::NAMES[i].to_string(), img.into_raw())
+            })
+            .collect();
+        for theme in [
+            WallpaperTheme::TahoeDay,
+            WallpaperTheme::TahoeNight,
+            WallpaperTheme::SequoiaMidnight,
+            WallpaperTheme::FeatherCyan,
+        ] {
             let mut px = vec![0; (pw * ph * 4) as usize];
             crate::theme::render_wallpaper(&mut px, pw, ph, theme);
             sources.push((theme.name().to_string(), px));
         }
         let row_h = bar_h * 3 + menu_h + 16;
-        let mut sheet = image::RgbaImage::new(crop_w as u32 * 2 + 20, row_h as u32 * sources.len() as u32);
+        let mut sheet =
+            image::RgbaImage::new(crop_w as u32 * 2 + 20, row_h as u32 * sources.len() as u32);
         for (row, (_, wall)) in sources.iter().enumerate() {
             let preview = crate::wallpaper::preview(wall, (pw, ph), None);
-            for (col, look) in [Appearance::Light, Appearance::Dark].into_iter().enumerate() {
+            for (col, look) in [Appearance::Light, Appearance::Dark]
+                .into_iter()
+                .enumerate()
+            {
                 crate::theme::with_render_settings(scale, look, || {
                     let mut fonts = FontSystem::new();
                     let registry = AppRegistry::new();
                     let mut shell = MacShell::new(lw, lh);
                     shell.toasts.clear();
-                    let glass = crate::wallpaper::glass(wall, (pw, ph), ((pw / 8).max(8), (ph / 8).max(8)), if look == Appearance::Dark { 0.8 } else { 1.0 });
-                    shell.install_asset(crate::raster::Asset::Wallpaper { pixels: Vec::new(), size: (pw, ph), image: None, glass, preview: preview.clone() });
+                    let glass = crate::wallpaper::glass(
+                        wall,
+                        (pw, ph),
+                        ((pw / 8).max(8), (ph / 8).max(8)),
+                        if look == Appearance::Dark { 0.8 } else { 1.0 },
+                    );
+                    shell.install_asset(crate::raster::Asset::Wallpaper {
+                        pixels: Vec::new(),
+                        size: (pw, ph),
+                        image: None,
+                        glass,
+                        preview: preview.clone(),
+                    });
                     shell.set_tray_items(items.clone());
                     let mut frame = |shell: &mut MacShell, fonts: &mut FontSystem, top: i32| {
                         shell.topbar_dirty = true;
                         shell.ensure_topbar_rendered(fonts, "Файлы", "EN");
                         let mut bar = Vec::new();
-                        let _ = shell.topbar_buffer.render().draw(|d| { bar.extend_from_slice(d); Ok::<_, ()>(Vec::new()) });
+                        let _ = shell.topbar_buffer.render().draw(|d| {
+                            bar.extend_from_slice(d);
+                            Ok::<_, ()>(Vec::new())
+                        });
                         let mut over: Option<(Vec<u8>, Rectangle<i32, Buffer>)> = None;
                         if shell.has_visible_overlay() {
                             shell.overlay_dirty = true;
                             shell.ensure_overlay_rendered(fonts, &registry, "EN");
                             let mut o = Vec::new();
-                            let _ = shell.overlay_buffer.render().draw(|d| { o.extend_from_slice(d); Ok::<_, ()>(Vec::new()) });
+                            let _ = shell.overlay_buffer.render().draw(|d| {
+                                o.extend_from_slice(d);
+                                Ok::<_, ()>(Vec::new())
+                            });
                             over = Some((o, shell.overlay_geometry));
                         }
-                        let h = if over.is_some() { bar_h + menu_h } else { bar_h };
+                        let h = if over.is_some() {
+                            bar_h + menu_h
+                        } else {
+                            bar_h
+                        };
                         let x0 = pw - crop_w;
                         for y in 0..h {
                             for x in 0..crop_w {
                                 let sx = x0 + x;
                                 let i = ((y * pw + sx) * 4) as usize;
-                                let mut c = [wall[i] as f32, wall[i + 1] as f32, wall[i + 2] as f32];
+                                let mut c =
+                                    [wall[i] as f32, wall[i + 1] as f32, wall[i + 2] as f32];
                                 let mut blend = |p: &[u8]| {
                                     let a = p[3] as f32 / 255.0;
-                                    for k in 0..3 { c[k] = p[k] as f32 + c[k] * (1.0 - a); }
+                                    for k in 0..3 {
+                                        c[k] = p[k] as f32 + c[k] * (1.0 - a);
+                                    }
                                 };
                                 if let Some((o, g)) = &over {
                                     let (ox, oy) = (sx - g.loc.x, y - g.loc.y);
                                     if ox >= 0 && oy >= 0 && ox < g.size.w && oy < g.size.h {
                                         let j = ((oy * g.size.w + ox) * 4) as usize;
                                         // Overlay is above the bar: bar first, then overlay
-                                        if y < bar_h { let b = ((y * pw + sx) * 4) as usize; blend(&bar[b..b + 4]); }
+                                        if y < bar_h {
+                                            let b = ((y * pw + sx) * 4) as usize;
+                                            blend(&bar[b..b + 4]);
+                                        }
                                         blend(&o[j..j + 4]);
-                                        sheet.put_pixel((col as i32 * (crop_w + 20) + x) as u32, (row as i32 * row_h + top + y) as u32, image::Rgba([c[0] as u8, c[1] as u8, c[2] as u8, 255]));
+                                        sheet.put_pixel(
+                                            (col as i32 * (crop_w + 20) + x) as u32,
+                                            (row as i32 * row_h + top + y) as u32,
+                                            image::Rgba([c[0] as u8, c[1] as u8, c[2] as u8, 255]),
+                                        );
                                         continue;
                                     }
                                 }
-                                if y < bar_h { let b = ((y * pw + sx) * 4) as usize; blend(&bar[b..b + 4]); }
-                                sheet.put_pixel((col as i32 * (crop_w + 20) + x) as u32, (row as i32 * row_h + top + y) as u32, image::Rgba([c[0] as u8, c[1] as u8, c[2] as u8, 255]));
+                                if y < bar_h {
+                                    let b = ((y * pw + sx) * 4) as usize;
+                                    blend(&bar[b..b + 4]);
+                                }
+                                sheet.put_pixel(
+                                    (col as i32 * (crop_w + 20) + x) as u32,
+                                    (row as i32 * row_h + top + y) as u32,
+                                    image::Rgba([c[0] as u8, c[1] as u8, c[2] as u8, 255]),
+                                );
                             }
                         }
                     };
@@ -5412,61 +8150,143 @@ mod appmenu_tests {
     #[test]
     #[ignore = "writes screenshots: FEATHER_CC_SHOWCASE=/dir cargo test --release control_center_showcase -- --ignored"]
     fn control_center_showcase() {
-        let Some(out) = std::env::var_os("FEATHER_CC_SHOWCASE") else { return };
+        let Some(out) = std::env::var_os("FEATHER_CC_SHOWCASE") else {
+            return;
+        };
         let out = std::path::PathBuf::from(out);
         std::fs::create_dir_all(&out).unwrap();
         let (lw, lh, scale) = (1440, 900, 2.0f32);
         let (pw, ph) = ((lw as f32 * scale) as i32, (lh as f32 * scale) as i32);
         let (crop_w, crop_h) = ((760.0 * scale) as i32, (520.0 * scale) as i32);
         use crate::control_panel::Page;
-        for (look, wallpaper, tag) in [(Appearance::Light, 0usize, "light"), (Appearance::Dark, 1, "dark")] {
-            let wall = image::load_from_memory(crate::wallpaper::bundled_bytes(wallpaper)).unwrap()
-                .resize_to_fill(pw as u32, ph as u32, image::imageops::FilterType::Triangle).to_rgba8().into_raw();
+        for (look, wallpaper, tag) in [
+            (Appearance::Light, 0usize, "light"),
+            (Appearance::Dark, 1, "dark"),
+        ] {
+            let wall = image::load_from_memory(crate::wallpaper::bundled_bytes(wallpaper))
+                .unwrap()
+                .resize_to_fill(pw as u32, ph as u32, image::imageops::FilterType::Triangle)
+                .to_rgba8()
+                .into_raw();
             crate::theme::with_render_settings(scale, look, || {
                 let mut fonts = FontSystem::new();
                 let registry = AppRegistry::new();
                 let mut shell = MacShell::new(lw, lh);
                 shell.toasts.clear();
-                let glass = crate::wallpaper::glass(&wall, (pw, ph), ((pw / 8).max(8), (ph / 8).max(8)), if look == Appearance::Dark { 0.8 } else { 1.0 });
-                shell.install_asset(crate::raster::Asset::Wallpaper { pixels: Vec::new(), size: (pw, ph), image: None, glass, preview: Default::default() });
-                let net = |label: &str, strength: u8, active: bool, security| crate::controls::network::Network {
-                    ssid: label.as_bytes().to_vec(), label: label.into(), device: "/d".into(), ap: format!("/ap/{label}"),
-                    saved: active.then(|| "/s".to_string()), security, strength, active,
+                let glass = crate::wallpaper::glass(
+                    &wall,
+                    (pw, ph),
+                    ((pw / 8).max(8), (ph / 8).max(8)),
+                    if look == Appearance::Dark { 0.8 } else { 1.0 },
+                );
+                shell.install_asset(crate::raster::Asset::Wallpaper {
+                    pixels: Vec::new(),
+                    size: (pw, ph),
+                    image: None,
+                    glass,
+                    preview: Default::default(),
+                });
+                let net = |label: &str, strength: u8, active: bool, security| {
+                    crate::controls::network::Network {
+                        ssid: label.as_bytes().to_vec(),
+                        label: label.into(),
+                        device: "/d".into(),
+                        ap: format!("/ap/{label}"),
+                        saved: active.then(|| "/s".to_string()),
+                        security,
+                        strength,
+                        active,
+                    }
                 };
                 use crate::controls::network::Security;
                 shell.cc.wifi = crate::controls::network::Wifi {
-                    available: true, enabled: true, hardware: true, connected: Some("Feather 5G".into()),
-                    networks: vec![net("Feather 5G", 92, true, Security::Psk), net("Кофейня", 71, false, Security::Open), net("Sosedi_2.4", 48, false, Security::Psk), net("TP-Link_A1F0", 30, false, Security::Psk)],
+                    available: true,
+                    enabled: true,
+                    hardware: true,
+                    connected: Some("Feather 5G".into()),
+                    networks: vec![
+                        net("Feather 5G", 92, true, Security::Psk),
+                        net("Кофейня", 71, false, Security::Open),
+                        net("Sosedi_2.4", 48, false, Security::Psk),
+                        net("TP-Link_A1F0", 30, false, Security::Psk),
+                    ],
                     ..Default::default()
                 };
                 shell.wifi_enabled = true;
                 shell.cc.bluetooth = crate::controls::bluetooth::Bluetooth {
-                    available: true, powered: true, connected: Some("AirPods Pro".into()),
+                    available: true,
+                    powered: true,
+                    connected: Some("AirPods Pro".into()),
                     devices: vec![
-                        crate::controls::bluetooth::BtDevice { path: "/1".into(), name: "AirPods Pro".into(), icon: "audio-headphones".into(), paired: true, connected: true, battery: Some(85), ..Default::default() },
-                        crate::controls::bluetooth::BtDevice { path: "/2".into(), name: "MX Master 3".into(), icon: "input-mouse".into(), paired: true, ..Default::default() },
-                        crate::controls::bluetooth::BtDevice { path: "/3".into(), name: "Keychron K2".into(), icon: "input-keyboard".into(), ..Default::default() },
+                        crate::controls::bluetooth::BtDevice {
+                            path: "/1".into(),
+                            name: "AirPods Pro".into(),
+                            icon: "audio-headphones".into(),
+                            paired: true,
+                            connected: true,
+                            battery: Some(85),
+                            ..Default::default()
+                        },
+                        crate::controls::bluetooth::BtDevice {
+                            path: "/2".into(),
+                            name: "MX Master 3".into(),
+                            icon: "input-mouse".into(),
+                            paired: true,
+                            ..Default::default()
+                        },
+                        crate::controls::bluetooth::BtDevice {
+                            path: "/3".into(),
+                            name: "Keychron K2".into(),
+                            icon: "input-keyboard".into(),
+                            ..Default::default()
+                        },
                     ],
                     ..Default::default()
                 };
                 shell.cc.audio = crate::controls::Audio {
                     default: "usb".into(),
                     sinks: vec![
-                        crate::controls::Sink { name: "usb".into(), label: "USB · Наушники".into(), channels: vec![40000, 40000], ..Default::default() },
-                        crate::controls::Sink { name: "hdmi".into(), label: "HDMI · Монитор".into(), channels: vec![30000, 30000], ..Default::default() },
+                        crate::controls::Sink {
+                            name: "usb".into(),
+                            label: "USB · Наушники".into(),
+                            channels: vec![40000, 40000],
+                            ..Default::default()
+                        },
+                        crate::controls::Sink {
+                            name: "hdmi".into(),
+                            label: "HDMI · Монитор".into(),
+                            channels: vec![30000, 30000],
+                            ..Default::default()
+                        },
                     ],
                     ..Default::default()
                 };
-                shell.cc.media = Some(crate::mpris::Player { identity: "Rhythmbox".into(), title: "Тяжёлые времена".into(), artist: "Цифей".into(), playing: true, can_next: true, can_previous: true, ..Default::default() });
+                shell.cc.media = Some(crate::mpris::Player {
+                    identity: "Rhythmbox".into(),
+                    title: "Тяжёлые времена".into(),
+                    artist: "Цифей".into(),
+                    playing: true,
+                    can_next: true,
+                    can_previous: true,
+                    ..Default::default()
+                });
                 shell.scratch_count = 3;
                 shell.shelf_count = 1;
                 shell.dnd_enabled = true;
-                shell.battery = Some(crate::battery::Battery { percent: 78, charging: false, full: false, seconds: 0 });
+                shell.battery = Some(crate::battery::Battery {
+                    percent: 78,
+                    charging: false,
+                    full: false,
+                    seconds: 0,
+                });
                 let frame = |shell: &mut MacShell, fonts: &mut FontSystem, name: &str| {
                     shell.topbar_dirty = true;
                     shell.ensure_topbar_rendered(fonts, "Файлы", "EN");
                     let mut bar = Vec::new();
-                    let _ = shell.topbar_buffer.render().draw(|d| { bar.extend_from_slice(d); Ok::<_, ()>(Vec::new()) });
+                    let _ = shell.topbar_buffer.render().draw(|d| {
+                        bar.extend_from_slice(d);
+                        Ok::<_, ()>(Vec::new())
+                    });
                     let mut over: Option<(Vec<u8>, Rectangle<i32, Buffer>)> = None;
                     if shell.has_visible_overlay() {
                         // Second paint is the steady cost: fonts and glyphs are warm
@@ -5474,10 +8294,16 @@ mod appmenu_tests {
                             shell.overlay_dirty = true;
                             let started = Instant::now();
                             shell.ensure_overlay_rendered(fonts, &registry, "EN");
-                            eprintln!("{name}-{tag}: overlay paint {:.2} ms", started.elapsed().as_secs_f64() * 1000.0);
+                            eprintln!(
+                                "{name}-{tag}: overlay paint {:.2} ms",
+                                started.elapsed().as_secs_f64() * 1000.0
+                            );
                         }
                         let mut o = Vec::new();
-                        let _ = shell.overlay_buffer.render().draw(|d| { o.extend_from_slice(d); Ok::<_, ()>(Vec::new()) });
+                        let _ = shell.overlay_buffer.render().draw(|d| {
+                            o.extend_from_slice(d);
+                            Ok::<_, ()>(Vec::new())
+                        });
                         over = Some((o, shell.overlay_geometry));
                     }
                     let bar_h = (TOP_BAR_HEIGHT as f32 * scale) as i32;
@@ -5491,9 +8317,14 @@ mod appmenu_tests {
                             let mut c = [wall[i] as f32, wall[i + 1] as f32, wall[i + 2] as f32];
                             let mut blend = |p: &[u8]| {
                                 let a = p[3] as f32 / 255.0;
-                                for k in 0..3 { c[k] = p[k] as f32 + c[k] * (1.0 - a); }
+                                for k in 0..3 {
+                                    c[k] = p[k] as f32 + c[k] * (1.0 - a);
+                                }
                             };
-                            if y < bar_h { let b = ((y * pw + sx) * 4) as usize; blend(&bar[b..b + 4]); }
+                            if y < bar_h {
+                                let b = ((y * pw + sx) * 4) as usize;
+                                blend(&bar[b..b + 4]);
+                            }
                             if let Some((o, g)) = &over {
                                 let (ox, oy) = (sx - g.loc.x, y - g.loc.y);
                                 if ox >= 0 && oy >= 0 && ox < g.size.w && oy < g.size.h {
@@ -5501,7 +8332,11 @@ mod appmenu_tests {
                                     blend(&o[j..j + 4]);
                                 }
                             }
-                            shot.put_pixel(x as u32, y as u32, image::Rgba([c[0] as u8, c[1] as u8, c[2] as u8, 255]));
+                            shot.put_pixel(
+                                x as u32,
+                                y as u32,
+                                image::Rgba([c[0] as u8, c[1] as u8, c[2] as u8, 255]),
+                            );
                         }
                     }
                     shot.save(out.join(format!("{name}-{tag}.png"))).unwrap();
@@ -5515,10 +8350,17 @@ mod appmenu_tests {
                     shell.overlay_dirty = true;
                     let started = Instant::now();
                     shell.ensure_overlay_rendered(&mut fonts, &registry, "EN");
-                    eprintln!("control-center-{tag} with the prepared plate: {:.2} ms", started.elapsed().as_secs_f64() * 1000.0);
+                    eprintln!(
+                        "control-center-{tag} with the prepared plate: {:.2} ms",
+                        started.elapsed().as_secs_f64() * 1000.0
+                    );
                 }
                 shell.cc_backdrop = None;
-                for (name, page) in [("3-wifi", Page::Wifi), ("4-bluetooth", Page::Bluetooth), ("5-sound", Page::Sound)] {
+                for (name, page) in [
+                    ("3-wifi", Page::Wifi),
+                    ("4-bluetooth", Page::Bluetooth),
+                    ("5-sound", Page::Sound),
+                ] {
                     shell.cc.open(page);
                     frame(&mut shell, &mut fonts, name);
                 }
@@ -5531,17 +8373,38 @@ mod appmenu_tests {
     #[test]
     fn hidden_dock_takes_no_clicks_and_its_buffer_follows_the_icon_size() {
         let mut shell = MacShell::new(1440, 900);
-        shell.set_dock_items(vec![DockItem { target: DockTarget::Trash, label: "Корзина".into(), icon: AppIcon { kind: crate::apps::IconKind::TrashEmpty, name: None }, windows: 0, minimized: 0, pinned: false }]);
+        shell.set_dock_items(vec![DockItem {
+            target: DockTarget::Trash,
+            label: "Корзина".into(),
+            icon: AppIcon {
+                kind: crate::apps::IconKind::TrashEmpty,
+                name: None,
+            },
+            windows: 0,
+            minimized: 0,
+            pinned: false,
+        }]);
         let mut fonts = FontSystem::new();
         shell.ensure_dock_rendered(&mut fonts);
         let (x, y) = (720.0, 900.0 - 30.0);
         assert!(shell.dock_contains(x, y), "shown: the bar is hit");
         shell.dock_hidden = true;
-        assert!(!shell.dock_contains(x, y) && shell.dock_target_at(x, y).is_none(), "hidden: clicks pass through");
+        assert!(
+            !shell.dock_contains(x, y) && shell.dock_target_at(x, y).is_none(),
+            "hidden: clicks pass through"
+        );
         // Sizes are pure functions of the icon size (the global is not touched in tests)
-        assert_eq!(crate::theme::reserved_for(50.0, false), 74, "the old fixed value");
+        assert_eq!(
+            crate::theme::reserved_for(50.0, false),
+            74,
+            "the old fixed value"
+        );
         assert!(crate::theme::reserved_for(64.0, false) > 74);
-        assert_eq!(crate::theme::reserved_for(64.0, true), 4, "maximized windows reach almost the bottom");
+        assert_eq!(
+            crate::theme::reserved_for(64.0, true),
+            4,
+            "maximized windows reach almost the bottom"
+        );
     }
 
     /// Visual check of the Dock on each edge (hovered icon with its label). Changes the
@@ -5549,7 +8412,9 @@ mod appmenu_tests {
     #[test]
     #[ignore = "FEATHER_DOCK_SHEET=/path.png cargo test --release dock_edge_sheet -- --ignored"]
     fn dock_edge_sheet() {
-        let Some(out) = std::env::var_os("FEATHER_DOCK_SHEET") else { return };
+        let Some(out) = std::env::var_os("FEATHER_DOCK_SHEET") else {
+            return;
+        };
         use crate::theme::DockEdge;
         let mut sheet = image::RgbaImage::from_pixel(1800, 1000, image::Rgba([90, 110, 160, 255]));
         let mut x0 = 0;
@@ -5558,16 +8423,48 @@ mod appmenu_tests {
             crate::theme::with_render_settings(1.0, Appearance::Light, || {
                 let mut fonts = FontSystem::new();
                 let mut shell = MacShell::new(1440, 900);
-                let items = (0..6).map(|i| DockItem { target: DockTarget::App(i), label: format!("Программа {i}"), icon: AppIcon { kind: crate::apps::IconKind::GenericApp, name: None }, windows: (i % 3) as u8, minimized: u8::from(i == 4), pinned: true }).chain(std::iter::once(DockItem { target: DockTarget::Trash, label: "Корзина".into(), icon: AppIcon { kind: crate::apps::IconKind::TrashEmpty, name: None }, windows: 0, minimized: 0, pinned: false })).collect();
+                let items = (0..6)
+                    .map(|i| DockItem {
+                        target: DockTarget::App(i),
+                        label: format!("Программа {i}"),
+                        icon: AppIcon {
+                            kind: crate::apps::IconKind::GenericApp,
+                            name: None,
+                        },
+                        windows: (i % 3) as u8,
+                        minimized: u8::from(i == 4),
+                        pinned: true,
+                    })
+                    .chain(std::iter::once(DockItem {
+                        target: DockTarget::Trash,
+                        label: "Корзина".into(),
+                        icon: AppIcon {
+                            kind: crate::apps::IconKind::TrashEmpty,
+                            name: None,
+                        },
+                        windows: 0,
+                        minimized: 0,
+                        pinned: false,
+                    }))
+                    .collect();
                 shell.set_dock_items(items);
                 shell.ensure_dock_rendered(&mut fonts);
                 let (x, y, size) = shell.dock_slot_global(DockTarget::App(2)).unwrap();
                 shell.update_pointer_hover((x + size * 0.5) as f64, (y + size * 0.5) as f64);
                 shell.ensure_dock_rendered(&mut fonts);
-                assert_eq!(shell.dock_target_at((x + size * 0.5) as f64, (y + size * 0.5) as f64).map(|t| t.0), Some(DockTarget::App(2)), "{edge:?}: hit test follows the drawing");
+                assert_eq!(
+                    shell
+                        .dock_target_at((x + size * 0.5) as f64, (y + size * 0.5) as f64)
+                        .map(|t| t.0),
+                    Some(DockTarget::App(2)),
+                    "{edge:?}: hit test follows the drawing"
+                );
                 let (bw, bh) = shell.dock_buffer_size();
                 let mut px = Vec::new();
-                let _ = shell.dock_buffer.render().draw(|d| { px.extend_from_slice(d); Ok::<_, ()>(Vec::new()) });
+                let _ = shell.dock_buffer.render().draw(|d| {
+                    px.extend_from_slice(d);
+                    Ok::<_, ()>(Vec::new())
+                });
                 let (bw, bh) = (bw as u32, bh as u32);
                 for yy in 0..bh.min(1000) {
                     for xx in 0..bw.min(1800 - x0) {
@@ -5579,7 +8476,9 @@ mod appmenu_tests {
                     }
                 }
                 x0 += if edge.vertical() { bw + 40 } else { 0 };
-                if !edge.vertical() { sheet = image::imageops::crop_imm(&sheet, 0, 0, 1800, 1000).to_image(); }
+                if !edge.vertical() {
+                    sheet = image::imageops::crop_imm(&sheet, 0, 0, 1800, 1000).to_image();
+                }
             });
             if edge == DockEdge::Bottom {
                 // Bottom Dock is wide and short: keep only its centre, then place the side ones
@@ -5598,15 +8497,21 @@ mod appmenu_tests {
         let mut shell = MacShell::new(1000, 700);
         shell.toasts.clear();
         shell.show_notification(incoming(1, &[]), &registry);
-        let mut sticky = incoming(2, &[]); sticky.timeout = None;
+        let mut sticky = incoming(2, &[]);
+        sticky.timeout = None;
         shell.show_notification(sticky, &registry);
-        for t in &mut shell.toasts { t.created_at -= Duration::from_secs(60); }
+        for t in &mut shell.toasts {
+            t.created_at -= Duration::from_secs(60);
+        }
         let r = shell.toast_rects()[1];
         shell.update_pointer_hover((r.x + 100.0) as f64, (r.y + 20.0) as f64);
         shell.tick();
         assert_eq!(shell.toasts.len(), 2, "hovered banner waits");
         shell.update_pointer_hover(10.0, 400.0);
-        assert!(shell.toasts[1].created_at.elapsed() < Duration::from_secs(1), "full time again after leave");
+        assert!(
+            shell.toasts[1].created_at.elapsed() < Duration::from_secs(1),
+            "full time again after leave"
+        );
         shell.toasts[1].created_at -= Duration::from_secs(60);
         shell.tick();
         assert_eq!(shell.toasts.iter().map(|t| t.id).collect::<Vec<_>>(), [2]);
@@ -5614,19 +8519,31 @@ mod appmenu_tests {
         assert!(shell.notification_events.is_empty());
         shell.dnd_enabled = true;
         shell.show_notification(incoming(3, &[]), &registry);
-        let mut urgent = incoming(4, &[]); urgent.critical = true; urgent.timeout = None;
+        let mut urgent = incoming(4, &[]);
+        urgent.critical = true;
+        urgent.timeout = None;
         shell.show_notification(urgent, &registry);
-        assert_eq!(shell.toasts.iter().map(|t| t.id).collect::<Vec<_>>(), [4, 2]);
+        assert_eq!(
+            shell.toasts.iter().map(|t| t.id).collect::<Vec<_>>(),
+            [4, 2]
+        );
         assert_eq!(shell.history[0].id, 3);
         // «Срочные уведомления» off: under «Не беспокоить» even a critical one stays quiet
         shell.dnd_urgent = false;
-        let mut urgent = incoming(5, &[]); urgent.critical = true; urgent.timeout = None;
+        let mut urgent = incoming(5, &[]);
+        urgent.critical = true;
+        urgent.timeout = None;
         shell.show_notification(urgent, &registry);
-        assert_eq!(shell.toasts.iter().map(|t| t.id).collect::<Vec<_>>(), [4, 2]);
+        assert_eq!(
+            shell.toasts.iter().map(|t| t.id).collect::<Vec<_>>(),
+            [4, 2]
+        );
         assert_eq!(shell.history[0].id, 5);
         // …and shows again once «Не беспокоить» is off
         shell.dnd_enabled = false;
-        let mut urgent = incoming(6, &[]); urgent.critical = true; urgent.timeout = None;
+        let mut urgent = incoming(6, &[]);
+        urgent.critical = true;
+        urgent.timeout = None;
         shell.show_notification(urgent, &registry);
         assert_eq!(shell.toasts[0].id, 6);
     }
@@ -5635,14 +8552,24 @@ mod appmenu_tests {
     fn client_menu_hit_testing_opens_cascade_and_dispatches_the_selected_leaf() {
         let mut shell = shell();
         let registry = AppRegistry::new();
-        assert!(shell.debug_client_menu_path("File/Nested", false, &registry).is_some());
+        assert!(shell
+            .debug_client_menu_path("File/Nested", false, &registry)
+            .is_some());
         assert_eq!(shell.client_open_ids(), vec![1, 5]);
         let panels = shell.menu_panels();
         assert_eq!(panels.len(), 2);
-        assert!(panels.iter().all(|(r, _, _)| r.x >= 0.0 && r.y >= TOP_BAR_HEIGHT as f32));
+        assert!(panels
+            .iter()
+            .all(|(r, _, _)| r.x >= 0.0 && r.y >= TOP_BAR_HEIGHT as f32));
         shell.close_menus();
         let action = shell.debug_client_menu_path("File/Nested/Child", true, &registry);
-        assert!(matches!(action, Some(ShellClickAction::AppMenuActivate { generation: 7, id: 6 })));
+        assert!(matches!(
+            action,
+            Some(ShellClickAction::AppMenuActivate {
+                generation: 7,
+                id: 6
+            })
+        ));
         assert!(shell.client_open_ids().is_empty());
     }
 
@@ -5654,41 +8581,105 @@ mod appmenu_tests {
         let registry = AppRegistry::new();
         let mut shell = MacShell::new(1000, 700);
         shell.ensure_topbar_rendered(&mut fonts, "Терминал", "EN");
-        assert!(!shell.topbar_hits.iter().any(|(_, _, h)| *h == TopbarItem::Wifi));
+        assert!(!shell
+            .topbar_hits
+            .iter()
+            .any(|(_, _, h)| *h == TopbarItem::Wifi));
         shell.cc.wifi.available = true;
         shell.topbar_dirty = true;
         shell.ensure_topbar_rendered(&mut fonts, "Терминал", "EN");
-        assert!(shell.topbar_hits.iter().any(|(_, _, h)| *h == TopbarItem::Wifi));
-        let hit = |shell: &MacShell, item: TopbarItem| shell.topbar_hits.iter().find(|(_, _, h)| *h == item).map(|(a, b, _)| ((a + b) * 0.5) as f64).unwrap();
+        assert!(shell
+            .topbar_hits
+            .iter()
+            .any(|(_, _, h)| *h == TopbarItem::Wifi));
+        let hit = |shell: &MacShell, item: TopbarItem| {
+            shell
+                .topbar_hits
+                .iter()
+                .find(|(_, _, h)| *h == item)
+                .map(|(a, b, _)| ((a + b) * 0.5) as f64)
+                .unwrap()
+        };
         let speaker = hit(&shell, TopbarItem::Sound);
         shell.handle_pointer_click(speaker, 10.0, &registry);
-        assert!(shell.control_center_open && shell.cc.sound_only && shell.cc.page == crate::control_panel::Page::Sound);
+        assert!(
+            shell.control_center_open
+                && shell.cc.sound_only
+                && shell.cc.page == crate::control_panel::Page::Sound
+        );
         let panel = shell.cc_live().0;
-        assert!(panel.w < shell.cc_layout().0.w && (panel.x..panel.x + panel.w).contains(&(speaker as f32)));
+        assert!(
+            panel.w < shell.cc_layout().0.w
+                && (panel.x..panel.x + panel.w).contains(&(speaker as f32))
+        );
         shell.handle_pointer_click(speaker, 10.0, &registry);
         assert!(!shell.control_center_open);
         shell.cc.close();
         shell.handle_pointer_click(speaker, 10.0, &registry);
         let center = hit(&shell, TopbarItem::ControlCenter);
         shell.handle_pointer_click(center, 10.0, &registry);
-        assert!(shell.control_center_open && !shell.cc.sound_only && shell.cc.page == crate::control_panel::Page::Main);
+        assert!(
+            shell.control_center_open
+                && !shell.cc.sound_only
+                && shell.cc.page == crate::control_panel::Page::Main
+        );
     }
 
     #[test]
-    fn source_indicator_has_stable_targets_and_menu_selects_or_opens_keyboard_settings(){
-        let mut fonts=FontSystem::new();let registry=AppRegistry::new();let mut shell=MacShell::new(1000,700);
-        shell.ensure_topbar_rendered(&mut fonts,"Терминал","EN");
-        let rect=shell.topbar_hits.iter().find(|(_,_,h)|*h==TopbarItem::Layout).copied().unwrap();
-        let slots=shell.topbar_hits.iter().filter(|(_,_,h)|!matches!(h,TopbarItem::Menu(_))).cloned().collect::<Vec<_>>();
-        shell.set_input_sources(crate::settings::Keyboard::default().sources(),1,"Ctrl + Space");
-        shell.ensure_topbar_rendered(&mut fonts,"Терминал","RU");
-        assert_eq!(slots,shell.topbar_hits.iter().filter(|(_,_,h)|!matches!(h,TopbarItem::Menu(_))).cloned().collect::<Vec<_>>());
-        shell.handle_pointer_click(((rect.0+rect.1)/2.0) as f64,12.0,&registry);assert_eq!(shell.open_menu,Some(TopMenu::Input));
-        let rows=shell.rows_for_menu(TopMenu::Input);assert!(matches!(rows[1],MenuRow::Item{checked:true,..}));
-        shell.input_menu_key(1);assert!(matches!(shell.input_menu_key(0),Some(ShellClickAction::SystemSettings(crate::system_settings::Action::SelectSource(0)))));
-        assert!(shell.open_menu.is_none());shell.open_menu=Some(TopMenu::Input);
-        for _ in 0..3{shell.input_menu_key(1);}
-        assert!(matches!(shell.input_menu_key(0),Some(ShellClickAction::SystemSettings(crate::system_settings::Action::Page(crate::system_settings::Page::Keyboard)))));
+    fn source_indicator_has_stable_targets_and_menu_selects_or_opens_keyboard_settings() {
+        let mut fonts = FontSystem::new();
+        let registry = AppRegistry::new();
+        let mut shell = MacShell::new(1000, 700);
+        shell.ensure_topbar_rendered(&mut fonts, "Терминал", "EN");
+        let rect = shell
+            .topbar_hits
+            .iter()
+            .find(|(_, _, h)| *h == TopbarItem::Layout)
+            .copied()
+            .unwrap();
+        let slots = shell
+            .topbar_hits
+            .iter()
+            .filter(|(_, _, h)| !matches!(h, TopbarItem::Menu(_)))
+            .cloned()
+            .collect::<Vec<_>>();
+        shell.set_input_sources(
+            crate::settings::Keyboard::default().sources(),
+            1,
+            "Ctrl + Space",
+        );
+        shell.ensure_topbar_rendered(&mut fonts, "Терминал", "RU");
+        assert_eq!(
+            slots,
+            shell
+                .topbar_hits
+                .iter()
+                .filter(|(_, _, h)| !matches!(h, TopbarItem::Menu(_)))
+                .cloned()
+                .collect::<Vec<_>>()
+        );
+        shell.handle_pointer_click(((rect.0 + rect.1) / 2.0) as f64, 12.0, &registry);
+        assert_eq!(shell.open_menu, Some(TopMenu::Input));
+        let rows = shell.rows_for_menu(TopMenu::Input);
+        assert!(matches!(rows[1], MenuRow::Item { checked: true, .. }));
+        shell.input_menu_key(1);
+        assert!(matches!(
+            shell.input_menu_key(0),
+            Some(ShellClickAction::SystemSettings(
+                crate::system_settings::Action::SelectSource(0)
+            ))
+        ));
+        assert!(shell.open_menu.is_none());
+        shell.open_menu = Some(TopMenu::Input);
+        for _ in 0..3 {
+            shell.input_menu_key(1);
+        }
+        assert!(matches!(
+            shell.input_menu_key(0),
+            Some(ShellClickAction::SystemSettings(
+                crate::system_settings::Action::Page(crate::system_settings::Page::Keyboard)
+            ))
+        ));
     }
 
     #[test]
@@ -5707,20 +8698,29 @@ mod appmenu_tests {
 
     #[test]
     fn tray_menu_uses_native_cascades_and_rejects_closed_or_stale_replies() {
-        let mut shell=shell();let root=shell.client_menu.as_ref().unwrap().children[0].clone();
-        shell.notify("Test","Toast must not cover the tray menu");assert!(shell.toast_visible());
-        shell.prepare_tray_menu("tray".into(),12,960.0);
+        let mut shell = shell();
+        let root = shell.client_menu.as_ref().unwrap().children[0].clone();
+        shell.notify("Test", "Toast must not cover the tray menu");
+        assert!(shell.toast_visible());
+        shell.prepare_tray_menu("tray".into(), 12, 960.0);
         assert!(!shell.toast_visible());
-        assert!(!shell.install_tray_menu("tray",11,Some(Arc::new(root.clone()))));
-        assert!(shell.install_tray_menu("tray",12,Some(Arc::new(root))));
-        assert_eq!(shell.tray_open_ids(),vec![1]);assert!(shell.client_open_ids().is_empty());
+        assert!(!shell.install_tray_menu("tray", 11, Some(Arc::new(root.clone()))));
+        assert!(shell.install_tray_menu("tray", 12, Some(Arc::new(root))));
+        assert_eq!(shell.tray_open_ids(), vec![1]);
+        assert!(shell.client_open_ids().is_empty());
         shell.client_menu_key(1); // Run
         shell.client_menu_key(1); // Nested, skips disabled and hidden
         shell.client_menu_key(2); // open submenu
-        assert_eq!(shell.tray_open_ids(),vec![1,5]);
+        assert_eq!(shell.tray_open_ids(), vec![1, 5]);
         shell.client_menu_key(1);
-        assert!(matches!(shell.client_menu_key(0),Some(ShellClickAction::TrayMenu{generation:12,id:6})));
-        assert!(!shell.install_tray_menu("tray",12,None));
+        assert!(matches!(
+            shell.client_menu_key(0),
+            Some(ShellClickAction::TrayMenu {
+                generation: 12,
+                id: 6
+            })
+        ));
+        assert!(!shell.install_tray_menu("tray", 12, None));
         assert!(shell.toast_visible());
         assert!(shell.tray_open_ids().is_empty());
     }
@@ -5730,15 +8730,22 @@ mod appmenu_tests {
         let mut shell = shell();
         shell.screen_h = 480;
         shell.screen_w = 180; // narrower than MENU_MIN_W: must not panic in clamp()
-        let children = (10..90).map(|id| node(id, &format!("Item {id}"), vec![])).collect();
-        shell.set_client_menu(9, Some(Arc::new(node(0, "", vec![node(1, "File", children)]))));
+        let children = (10..90)
+            .map(|id| node(id, &format!("Item {id}"), vec![]))
+            .collect();
+        shell.set_client_menu(
+            9,
+            Some(Arc::new(node(0, "", vec![node(1, "File", children)]))),
+        );
         shell.open_menu = Some(TopMenu::Client(1));
         let (r, before, _) = shell.menu_panels().remove(0);
         assert!(r.y + r.h < shell.screen_h as f32);
         assert!(r.x >= 0.0 && r.x + r.w <= shell.screen_w as f32);
         assert!(shell.scroll_client_menu(r.x + 5.0, r.y + 10.0, 1.0));
         let after = shell.rows_for_menu(TopMenu::Client(1));
-        assert!(!matches!((&before[0], &after[0]), (MenuRow::Item { label: a, .. }, MenuRow::Item { label: b, .. }) if a == b));
+        assert!(
+            !matches!((&before[0], &after[0]), (MenuRow::Item { label: a, .. }, MenuRow::Item { label: b, .. }) if a == b)
+        );
         assert!(shell.overlay_dirty);
     }
 }
@@ -5763,46 +8770,83 @@ mod cc_backdrop_tests {
         let mut fonts = FontSystem::new();
         for scale in [1.0, 1.25, 2.0] {
             for dark in [false, true] {
-                crate::theme::with_render_settings(scale,
-                    if dark { Appearance::Dark } else { Appearance::Light }, || {
-                    let mut bg = tiny_skia::Pixmap::new(32, 24).unwrap();
-                    for (i, p) in bg.pixels_mut().iter_mut().enumerate() {
-                        *p = rgba((i * 7) as u8, (i * 13) as u8, (i * 19) as u8, 255).premultiply().to_color_u8();
-                    }
-                    crate::theme::set_glass_background(Some((std::rc::Rc::new(bg), 40.0, 800.0 / 24.0)));
-                    let mut shell = MacShell::new(1280, 800);
-                    shell.cc.audio=crate::controls::Audio {default:"test".into(),sinks:vec![crate::controls::Sink {name:"test".into(),channels:vec![65536],..Default::default()}],..Default::default()};
-                    shell.control_center_open = true;
-                    // Toast is present in the model but must not cover the controls.
-                    shell.ensure_overlay_rendered(&mut fonts, &registry, "EN");
-                    let expected = pixels(&mut shell);
-                    shell.cc_backdrop = Some(MacShell::raster_cc_backdrop((1280, 800)));
-                    shell.overlay_dirty = true;
-                    shell.ensure_overlay_rendered(&mut fonts, &registry, "EN");
-                    let prepared = pixels(&mut shell);
-                    assert_eq!(prepared.len(), expected.len());
-                    let difference = prepared.iter().zip(&expected).map(|(a,b)| a.abs_diff(*b)).max().unwrap();
-                    assert!(difference <= 2, "prepared plate phase changed at scale {scale}, dark {dark}: {difference}");
-                    shell.cc.audio.sinks[0].channels=vec![8192];
-                    shell.overlay_dirty = true;
-                    shell.ensure_overlay_rendered(&mut fonts, &registry, "EN");
-                    assert!(pixels(&mut shell) != prepared, "cached plate froze the slider");
-                    // Toast expiry must not change CC geometry or paint.
-                    shell.toasts.clear();
-                    let plates = shell.cc_backdrop.take();
-                    shell.overlay_dirty = true;
-                    shell.ensure_overlay_rendered(&mut fonts, &registry, "EN");
-                    let alone = pixels(&mut shell);
-                    shell.cc_backdrop = plates;
-                    shell.overlay_dirty = true;
-                    shell.ensure_overlay_rendered(&mut fonts, &registry, "EN");
-                    let difference = pixels(&mut shell).iter().zip(&alone).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
-                    assert!(difference <= 2, "CC alone phase changed at scale {scale}, dark {dark}: {difference}");
-                    shell.invalidate_all();
-                    assert!(shell.cc_backdrop.is_none());
-                    assert!(!shell.cc_backdrop_requested);
-                    assert!(!crate::theme::has_glass_background());
-                });
+                crate::theme::with_render_settings(
+                    scale,
+                    if dark {
+                        Appearance::Dark
+                    } else {
+                        Appearance::Light
+                    },
+                    || {
+                        let mut bg = tiny_skia::Pixmap::new(32, 24).unwrap();
+                        for (i, p) in bg.pixels_mut().iter_mut().enumerate() {
+                            *p = rgba((i * 7) as u8, (i * 13) as u8, (i * 19) as u8, 255)
+                                .premultiply()
+                                .to_color_u8();
+                        }
+                        crate::theme::set_glass_background(Some((
+                            std::rc::Rc::new(bg),
+                            40.0,
+                            800.0 / 24.0,
+                        )));
+                        let mut shell = MacShell::new(1280, 800);
+                        shell.cc.audio = crate::controls::Audio {
+                            default: "test".into(),
+                            sinks: vec![crate::controls::Sink {
+                                name: "test".into(),
+                                channels: vec![65536],
+                                ..Default::default()
+                            }],
+                            ..Default::default()
+                        };
+                        shell.control_center_open = true;
+                        // Toast is present in the model but must not cover the controls.
+                        shell.ensure_overlay_rendered(&mut fonts, &registry, "EN");
+                        let expected = pixels(&mut shell);
+                        shell.cc_backdrop = Some(MacShell::raster_cc_backdrop((1280, 800)));
+                        shell.overlay_dirty = true;
+                        shell.ensure_overlay_rendered(&mut fonts, &registry, "EN");
+                        let prepared = pixels(&mut shell);
+                        assert_eq!(prepared.len(), expected.len());
+                        let difference = prepared
+                            .iter()
+                            .zip(&expected)
+                            .map(|(a, b)| a.abs_diff(*b))
+                            .max()
+                            .unwrap();
+                        assert!(difference <= 2, "prepared plate phase changed at scale {scale}, dark {dark}: {difference}");
+                        shell.cc.audio.sinks[0].channels = vec![8192];
+                        shell.overlay_dirty = true;
+                        shell.ensure_overlay_rendered(&mut fonts, &registry, "EN");
+                        assert!(
+                            pixels(&mut shell) != prepared,
+                            "cached plate froze the slider"
+                        );
+                        // Toast expiry must not change CC geometry or paint.
+                        shell.toasts.clear();
+                        let plates = shell.cc_backdrop.take();
+                        shell.overlay_dirty = true;
+                        shell.ensure_overlay_rendered(&mut fonts, &registry, "EN");
+                        let alone = pixels(&mut shell);
+                        shell.cc_backdrop = plates;
+                        shell.overlay_dirty = true;
+                        shell.ensure_overlay_rendered(&mut fonts, &registry, "EN");
+                        let difference = pixels(&mut shell)
+                            .iter()
+                            .zip(&alone)
+                            .map(|(a, b)| a.abs_diff(*b))
+                            .max()
+                            .unwrap();
+                        assert!(
+                            difference <= 2,
+                            "CC alone phase changed at scale {scale}, dark {dark}: {difference}"
+                        );
+                        shell.invalidate_all();
+                        assert!(shell.cc_backdrop.is_none());
+                        assert!(!shell.cc_backdrop_requested);
+                        assert!(!crate::theme::has_glass_background());
+                    },
+                );
             }
         }
     }
@@ -5842,12 +8886,18 @@ mod cc_backdrop_tests {
                     larvis: false,
                     windows: 2,
                 }],
-                title: Some(("Терминал — Пёрышко".into(), R::new(760.0, 620.0, 400.0, 280.0))),
+                title: Some((
+                    "Терминал — Пёрышко".into(),
+                    R::new(760.0, 620.0, 400.0, 280.0),
+                )),
             });
             shell.overlay_dirty = true;
             shell.ensure_overlay_rendered(&mut fonts, &registry, "RU");
             assert!(shell.overlay_geometry.size.h > 0 && shell.overlay_geometry.size.h < 450);
-            assert!(shell.mission_title_geometry.size.h > 0 && shell.mission_title_geometry.size.h < 160);
+            assert!(
+                shell.mission_title_geometry.size.h > 0
+                    && shell.mission_title_geometry.size.h < 160
+            );
             assert!(shell.mission_title_geometry.loc.y > 1750);
         });
     }
@@ -5861,7 +8911,10 @@ mod cc_backdrop_tests {
             shell.set_dock_items(vec![DockItem {
                 target: DockTarget::App(0),
                 label: "Файлы".into(),
-                icon: AppIcon { kind: IconKind::Finder, name: None },
+                icon: AppIcon {
+                    kind: IconKind::Finder,
+                    name: None,
+                },
                 windows: 1,
                 minimized: 0,
                 pinned: true,
@@ -5881,22 +8934,24 @@ mod cc_backdrop_tests {
             assert!(!shell.topbar_dirty && shell.status_hover.is_none());
 
             // Clicks in the hidden Dock and hidden menu bar pass straight through (`None`)
-            assert!(shell.handle_pointer_click_visible(cx, cy, &registry, false, false).is_none());
-            assert!(shell.handle_pointer_click_visible(20.0, 10.0, &registry, false, false).is_none());
+            assert!(shell
+                .handle_pointer_click_visible(cx, cy, &registry, false, false)
+                .is_none());
+            assert!(shell
+                .handle_pointer_click_visible(20.0, 10.0, &registry, false, false)
+                .is_none());
 
             // Clicking the visible toast banner itself still dismisses it
             let tr = shell.toast_rects()[0];
-            assert!(
-                shell
-                    .handle_pointer_click_visible(
-                        (tr.x + tr.w * 0.5) as f64,
-                        (tr.y + tr.h * 0.5) as f64,
-                        &registry,
-                        false,
-                        false,
-                    )
-                    .is_some()
-            );
+            assert!(shell
+                .handle_pointer_click_visible(
+                    (tr.x + tr.w * 0.5) as f64,
+                    (tr.y + tr.h * 0.5) as f64,
+                    &registry,
+                    false,
+                    false,
+                )
+                .is_some());
             assert!(shell.toasts.is_empty());
         });
     }
@@ -5910,7 +8965,10 @@ mod cc_backdrop_tests {
                 DockItem {
                     target: DockTarget::App(0),
                     label: "Файлы".into(),
-                    icon: AppIcon { kind: IconKind::Finder, name: None },
+                    icon: AppIcon {
+                        kind: IconKind::Finder,
+                        name: None,
+                    },
                     windows: 2,
                     minimized: 1,
                     pinned: true,
@@ -5918,7 +8976,10 @@ mod cc_backdrop_tests {
                 DockItem {
                     target: DockTarget::App(1),
                     label: "Терминал".into(),
-                    icon: AppIcon { kind: IconKind::Terminal, name: None },
+                    icon: AppIcon {
+                        kind: IconKind::Terminal,
+                        name: None,
+                    },
                     windows: 1,
                     minimized: 1,
                     pinned: true,
@@ -5926,7 +8987,10 @@ mod cc_backdrop_tests {
                 DockItem {
                     target: DockTarget::Trash,
                     label: "Корзина".into(),
-                    icon: AppIcon { kind: IconKind::TrashEmpty, name: None },
+                    icon: AppIcon {
+                        kind: IconKind::TrashEmpty,
+                        name: None,
+                    },
                     windows: 0,
                     minimized: 0,
                     pinned: false,
@@ -5960,8 +9024,14 @@ mod cc_backdrop_tests {
             let idx_ring = (cy * pw + cx_min + 2) * 4;
             let (vr, _vg, vb) = (buf[idx_vis], buf[idx_vis + 1], buf[idx_vis + 2]);
             let (mr, _mg, mb) = (buf[idx_ring], buf[idx_ring + 1], buf[idx_ring + 2]);
-            assert!((vr as i32 - vb as i32).abs() <= 8, "visible dot must be neutral: {vr},{vb}");
-            assert!(mr as i32 > mb as i32 + 60, "minimized ring dot must be amber: r={mr}, b={mb}");
+            assert!(
+                (vr as i32 - vb as i32).abs() <= 8,
+                "visible dot must be neutral: {vr},{vb}"
+            );
+            assert!(
+                mr as i32 > mb as i32 + 60,
+                "minimized ring dot must be amber: r={mr}, b={mb}"
+            );
         });
     }
 }

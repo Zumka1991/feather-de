@@ -6,7 +6,7 @@ use smithay::{
             memory::MemoryRenderBufferRenderElement,
             render_elements,
             surface::{render_elements_from_surface_tree, WaylandSurfaceRenderElement},
-            utils::{Relocate, RelocateRenderElement, RescaleRenderElement},
+            utils::{CropRenderElement, Relocate, RelocateRenderElement, RescaleRenderElement},
             Element, Kind,
         },
         gles::GlesRenderer,
@@ -71,11 +71,16 @@ impl FrameStats {
     }
 
     fn record_animation(&mut self, active: bool, cpu: Duration, gpu: Duration) {
-        if !active && self.animation.is_none() { return; }
+        if !active && self.animation.is_none() {
+            return;
+        }
         let stats = self.animation.get_or_insert_with(AnimationStats::default);
         stats.start.get_or_insert_with(Instant::now);
-        if stats.frames == 0 { stats.first_cpu_ms = cpu.as_secs_f64() * 1e3; }
-        else { stats.cpu_ms += cpu.as_secs_f64() * 1e3; }
+        if stats.frames == 0 {
+            stats.first_cpu_ms = cpu.as_secs_f64() * 1e3;
+        } else {
+            stats.cpu_ms += cpu.as_secs_f64() * 1e3;
+        }
         stats.frames += 1;
         stats.gpu_ms += gpu.as_secs_f64() * 1e3;
         stats.worst_gpu_ms = stats.worst_gpu_ms.max(gpu.as_secs_f64() * 1e3);
@@ -154,21 +159,51 @@ render_elements! {
     Animated=RelocateRenderElement<RescaleRenderElement<SceneElement>>,
 }
 
+type VirtualOutputElement = CropRenderElement<
+    RelocateRenderElement<RescaleRenderElement<RelocateRenderElement<FeatherElement>>>,
+>;
+
 render_elements! {
     pub OutputElement<=GlesRenderer>;
     View=RelocateRenderElement<FeatherElement>,
+    Virtual=VirtualOutputElement,
 }
-fn output_elements(elements:Vec<FeatherElement>,rect:crate::monitors::Rect,scale:f64)->Vec<OutputElement>{
-    let offset=(-(rect.x as f64*scale).round() as i32,-(rect.y as f64*scale).round() as i32);
-    elements.into_iter().map(|e|OutputElement::View(RelocateRenderElement::from_element(e,offset,Relocate::Relative))).collect()
+fn output_elements(
+    elements: Vec<FeatherElement>,
+    rect: crate::monitors::Rect,
+    scale: f64,
+) -> Vec<OutputElement> {
+    let offset = (
+        -(rect.x as f64 * scale).round() as i32,
+        -(rect.y as f64 * scale).round() as i32,
+    );
+    elements
+        .into_iter()
+        .map(|e| {
+            OutputElement::View(RelocateRenderElement::from_element(
+                e,
+                offset,
+                Relocate::Relative,
+            ))
+        })
+        .collect()
 }
 
 impl crate::animation::Visual {
     pub(crate) fn element(self, element: SceneElement, scale: f64) -> FeatherElement {
-        let pivot = ((self.center.0 * scale).round() as i32, (self.center.1 * scale).round() as i32).into();
-        let offset = ((self.offset.0 * scale).round() as i32, (self.offset.1 * scale).round() as i32);
+        let pivot = (
+            (self.center.0 * scale).round() as i32,
+            (self.center.1 * scale).round() as i32,
+        )
+            .into();
+        let offset = (
+            (self.offset.0 * scale).round() as i32,
+            (self.offset.1 * scale).round() as i32,
+        );
         FeatherElement::Animated(RelocateRenderElement::from_element(
-            RescaleRenderElement::from_element(element, pivot, self.scale), offset, Relocate::Relative,
+            RescaleRenderElement::from_element(element, pivot, self.scale),
+            offset,
+            Relocate::Relative,
         ))
     }
 }
@@ -205,7 +240,11 @@ pub(crate) fn push_surface_tree(
 /// Rotated or flipped buffers are left out (the corner shader assumes a normal transform).
 fn surface_tex_info(
     surface: &WlSurface,
-) -> Vec<(smithay::backend::renderer::element::Id, smithay::utils::Size<i32, smithay::utils::Buffer>, bool)> {
+) -> Vec<(
+    smithay::backend::renderer::element::Id,
+    smithay::utils::Size<i32, smithay::utils::Buffer>,
+    bool,
+)> {
     // Returns (id, tex_size, has_alpha).
     // replace_alpha is only for opaque formats. Forcing alpha on an ARGB dmabuf turns a
     // transparent parent (Firefox/Zen) into an opaque black plate over the content subsurface.
@@ -222,7 +261,9 @@ fn surface_tex_info(
                     if let Some(size) = data.buffer_size() {
                         let scale = data.buffer_scale();
                         let has_alpha = match data.buffer() {
-                            Some(buf) => smithay::backend::renderer::buffer_has_alpha(buf).unwrap_or(true),
+                            Some(buf) => {
+                                smithay::backend::renderer::buffer_has_alpha(buf).unwrap_or(true)
+                            }
                             None => true,
                         };
                         out.push((
@@ -250,9 +291,19 @@ fn push_window_surfaces(
     program: Option<&smithay::backend::renderer::gles::GlesTexProgram>,
     visual: crate::animation::Visual,
 ) {
-    let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-        render_elements_from_surface_tree(renderer, surface, location, scale, visual.alpha, Kind::Unspecified);
-    let infos = if program.is_some() { surface_tex_info(surface) } else { Vec::new() };
+    let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> = render_elements_from_surface_tree(
+        renderer,
+        surface,
+        location,
+        scale,
+        visual.alpha,
+        Kind::Unspecified,
+    );
+    let infos = if program.is_some() {
+        surface_tex_info(surface)
+    } else {
+        Vec::new()
+    };
     for elem in elems {
         let local = elem.geometry(Scale::from(1.0));
         let info = infos.iter().find(|(id, _, _)| id == elem.id());
@@ -265,18 +316,28 @@ fn push_window_surfaces(
         // Opaque dmabufs (Firefox/Zen XRGB) go through our shader even without rounded
         // corners: the stock external sampler keeps a zero alpha and the window is black.
         let element = match (program, tex, clip) {
-            (Some(program), Some(tex), Some(clip)) => SceneElement::Rounded(
-                crate::rounded::RoundedSurfaceElement::new(rescaled, program.clone(), clip, tex, replace_alpha),
-            ),
-            (Some(program), Some(tex), None) if replace_alpha => SceneElement::Rounded(
-                crate::rounded::RoundedSurfaceElement::new(
+            (Some(program), Some(tex), Some(clip)) => {
+                SceneElement::Rounded(crate::rounded::RoundedSurfaceElement::new(
                     rescaled,
                     program.clone(),
-                    crate::rounded::Clip { geo: local, radius: 0.0, all_corners: false },
+                    clip,
+                    tex,
+                    replace_alpha,
+                ))
+            }
+            (Some(program), Some(tex), None) if replace_alpha => {
+                SceneElement::Rounded(crate::rounded::RoundedSurfaceElement::new(
+                    rescaled,
+                    program.clone(),
+                    crate::rounded::Clip {
+                        geo: local,
+                        radius: 0.0,
+                        all_corners: false,
+                    },
                     tex,
                     true,
-                ),
-            ),
+                ))
+            }
             _ => SceneElement::Surface(rescaled),
         };
         out.push(visual.element(element, scale));
@@ -290,10 +351,15 @@ pub(crate) fn take_presentation_feedback(
     drawn: &[u64],
     states: &smithay::backend::renderer::element::RenderElementStates,
 ) -> smithay::desktop::utils::OutputPresentationFeedback {
-    use smithay::desktop::utils::{surface_presentation_feedback_flags_from_states, take_presentation_feedback_surface_tree, OutputPresentationFeedback};
+    use smithay::desktop::utils::{
+        surface_presentation_feedback_flags_from_states, take_presentation_feedback_surface_tree,
+        OutputPresentationFeedback,
+    };
     let mut feedback = OutputPresentationFeedback::new(output);
     for win in windows.iter().filter(|w| drawn.contains(&w.id)) {
-        let Some(surface) = win.wl_surface() else { continue };
+        let Some(surface) = win.wl_surface() else {
+            continue;
+        };
         let popups = PopupManager::popups_for_surface(surface).map(|(p, _)| p.wl_surface().clone());
         for s in std::iter::once(surface.clone()).chain(popups) {
             take_presentation_feedback_surface_tree(
@@ -321,7 +387,10 @@ pub(crate) fn cursor_elements(
 ) -> Vec<FeatherElement> {
     use smithay::input::pointer::CursorImageStatus;
     let mut out = Vec::new();
-    let px = ((pointer.0 * scale).round() as i32, (pointer.1 * scale).round() as i32);
+    let px = (
+        (pointer.0 * scale).round() as i32,
+        (pointer.1 * scale).round() as i32,
+    );
     match cursor.status.clone() {
         CursorImageStatus::Hidden => {}
         CursorImageStatus::Named(icon) => {
@@ -347,10 +416,22 @@ pub(crate) fn cursor_elements(
                     px.1 - (hot.y as f64 * scale).round() as i32,
                 ));
                 let elems: Vec<WaylandSurfaceRenderElement<GlesRenderer>> =
-                    render_elements_from_surface_tree(renderer, &surface, loc, scale, 1.0, Kind::Cursor);
+                    render_elements_from_surface_tree(
+                        renderer,
+                        &surface,
+                        loc,
+                        scale,
+                        1.0,
+                        Kind::Cursor,
+                    );
                 for elem in elems {
                     let origin = elem.geometry(Scale::from(1.0)).loc;
-                    out.push(SceneElement::Surface(RescaleRenderElement::from_element(elem, origin, scale)).into());
+                    out.push(
+                        SceneElement::Surface(RescaleRenderElement::from_element(
+                            elem, origin, scale,
+                        ))
+                        .into(),
+                    );
                 }
             } else {
                 cursor.status = CursorImageStatus::default_named();
@@ -361,7 +442,10 @@ pub(crate) fn cursor_elements(
 }
 
 fn to_phys_point(x: i32, y: i32, scale: f64) -> Point<i32, Physical> {
-    Point::from(((x as f64 * scale).round() as i32, (y as f64 * scale).round() as i32))
+    Point::from((
+        (x as f64 * scale).round() as i32,
+        (y as f64 * scale).round() as i32,
+    ))
 }
 
 pub(crate) fn is_auxiliary_game_window(windows: &[ManagedWindow], w: &ManagedWindow) -> bool {
@@ -464,12 +548,7 @@ pub(crate) fn collect_glass_specs(
         let dr = crate::ring::disc_radius(ring.len());
         specs.push(GlassSpec {
             key: KEY_RING,
-            rect: crate::shell::R::new(
-                ring.center.0 - dr,
-                ring.center.1 - dr,
-                dr * 2.0,
-                dr * 2.0,
-            ),
+            rect: crate::shell::R::new(ring.center.0 - dr, ring.center.1 - dr, dr * 2.0, dr * 2.0),
             radius: dr,
             strength: 1.0,
             visual: animations.ring(shell),
@@ -513,7 +592,11 @@ pub(crate) fn collect_glass_specs(
     }
 
     let launchpad_open = shell.launchpad.is_some();
-    if (!fullscreen_top || larvis_top) && !launchpad_open && !shell.topbar_hidden && !shell.scratch_open {
+    if (!fullscreen_top || larvis_top)
+        && !launchpad_open
+        && !shell.topbar_hidden
+        && !shell.scratch_open
+    {
         specs.push(GlassSpec {
             key: KEY_TOPBAR,
             rect: crate::shell::R::new(
@@ -562,8 +645,8 @@ pub(crate) fn collect_glass_specs(
 }
 
 fn hash_surface_tree(surface: &WlSurface, h: &mut impl std::hash::Hasher) {
-    use std::hash::Hash;
     use smithay::backend::renderer::utils::{CommitCounter, RendererSurfaceStateUserData};
+    use std::hash::Hash;
     with_surface_tree_downward(
         surface,
         (),
@@ -644,14 +727,8 @@ fn window_opaque_rects(
             (win.width, crate::theme::TITLEBAR_HEIGHT).into(),
         ));
     }
-    let clipped = clip_opaque_rounded_corners(
-        raw,
-        win.x,
-        win.y,
-        win.width,
-        win.total_height(),
-        round,
-    );
+    let clipped =
+        clip_opaque_rounded_corners(raw, win.x, win.y, win.width, win.total_height(), round);
     maybe_fill_maximized_opaque(clipped, win.frame_rect(), win.maximized)
 }
 
@@ -699,7 +776,9 @@ fn clip_opaque_rounded_corners(
     if !round {
         return clipped;
     }
-    let cr = (crate::theme::WINDOW_CORNER_RADIUS.ceil() as i32 + 2).min(w / 2).min(h / 2);
+    let cr = (crate::theme::WINDOW_CORNER_RADIUS.ceil() as i32 + 2)
+        .min(w / 2)
+        .min(h / 2);
     if cr <= 0 {
         return clipped;
     }
@@ -720,7 +799,9 @@ fn rect_fully_occluded(
     bounds: smithay::utils::Rectangle<i32, smithay::utils::Logical>,
     opaque: &[smithay::utils::Rectangle<i32, smithay::utils::Logical>],
 ) -> bool {
-    !bounds.is_empty() && !opaque.is_empty() && bounds.subtract_rects(opaque.iter().copied()).is_empty()
+    !bounds.is_empty()
+        && !opaque.is_empty()
+        && bounds.subtract_rects(opaque.iter().copied()).is_empty()
 }
 
 fn window_occluded_by(
@@ -752,17 +833,23 @@ fn window_occluded_by(
         };
         let mut b = Rectangle::<i32, Logical>::new(
             (win.x - pad, win.y - pad).into(),
-            ((win.width + pad * 2).max(0), (win.total_height() + pad * 2).max(0)).into(),
+            (
+                (win.width + pad * 2).max(0),
+                (win.total_height() + pad * 2).max(0),
+            )
+                .into(),
         );
         if let Some(surface) = win.wl_surface() {
-            let surf_bbox = smithay::desktop::utils::bbox_from_surface_tree(surface, win.surface_origin());
+            let surf_bbox =
+                smithay::desktop::utils::bbox_from_surface_tree(surface, win.surface_origin());
             if !surf_bbox.is_empty() {
                 b = b.merge(surf_bbox);
             }
         }
         b
     };
-    let view_rect = Rectangle::<i32, Logical>::new((view.x, view.y).into(), (view.w, view.h).into());
+    let view_rect =
+        Rectangle::<i32, Logical>::new((view.x, view.y).into(), (view.w, view.h).into());
     let Some(visible_bounds) = bounds.intersection(view_rect) else {
         return true;
     };
@@ -776,8 +863,8 @@ fn build_world_snap(
     animations: &crate::animation::Animations,
     view: crate::monitors::Rect,
 ) -> crate::glass::WorldSnap {
-    use std::hash::{Hash, Hasher};
     use smithay::wayland::shell::wlr_layer::Layer;
+    use std::hash::{Hash, Hasher};
     let primary = view.x == 0 && view.y == 0;
     let mut gh = std::collections::hash_map::DefaultHasher::new();
     view.x.hash(&mut gh);
@@ -803,7 +890,11 @@ fn build_world_snap(
         shell.desktop.visual_fingerprint().hash(&mut gh);
         animations.mission_progress().to_bits().hash(&mut gh);
     }
-    animations.scratch_progress().clamp(0.0, 1.0).to_bits().hash(&mut gh);
+    animations
+        .scratch_progress()
+        .clamp(0.0, 1.0)
+        .to_bits()
+        .hash(&mut gh);
     for item in shell
         .layers
         .iter()
@@ -1076,10 +1167,21 @@ pub(crate) fn build_world_scene(
     if backdrop_due {
         push_scratch_backdrop(&mut out, renderer, shell, backdrop, view, scale);
     }
-    push_layers(&mut out, renderer, shell, smithay::wayland::shell::wlr_layer::Layer::Bottom, view, scale);
+    push_layers(
+        &mut out,
+        renderer,
+        shell,
+        smithay::wayland::shell::wlr_layer::Layer::Bottom,
+        view,
+        scale,
+    );
 
     // Mission Control dims the desktop behind the spread windows
-    let dim = if primary { animations.mission_progress() } else { 0.0 };
+    let dim = if primary {
+        animations.mission_progress()
+    } else {
+        0.0
+    };
     if dim > 0.0 {
         if let Ok(e) = MemoryRenderBufferRenderElement::from_buffer(
             renderer,
@@ -1094,9 +1196,20 @@ pub(crate) fn build_world_scene(
         }
     }
     if primary {
-        out.extend(shell.desktop.elements(renderer, (shell.screen_w, shell.screen_h), scale));
+        out.extend(
+            shell
+                .desktop
+                .elements(renderer, (shell.screen_w, shell.screen_h), scale),
+        );
     }
-    push_layers(&mut out, renderer, shell, smithay::wayland::shell::wlr_layer::Layer::Background, view, scale);
+    push_layers(
+        &mut out,
+        renderer,
+        shell,
+        smithay::wayland::shell::wlr_layer::Layer::Background,
+        view,
+        scale,
+    );
     let wp_size = (
         ((view.w as f64 * scale).round() as i32).max(1),
         ((view.h as f64 * scale).round() as i32).max(1),
@@ -1142,11 +1255,17 @@ pub(crate) fn build_scene(
     let mut out: Vec<FeatherElement> = Vec::with_capacity(72);
     let primary = view.x == 0 && view.y == 0;
     if primary {
-        push_space_thumbnails(&mut out, renderer, shell, windows, scale, rounded, animations, drawn);
+        push_space_thumbnails(
+            &mut out, renderer, shell, windows, scale, rounded, animations, drawn,
+        );
     }
     // Pictures of the hidden Подложка are uploaded as soon as its programs repaint, while nothing
     // moves: otherwise they all arrive in the first frame of its slide and cost it a frame
-    if primary && shell.scratch_count > 0 && !shell.scratch_open && animations.scratch_progress() == 0.0 {
+    if primary
+        && shell.scratch_count > 0
+        && !shell.scratch_open
+        && animations.scratch_progress() == 0.0
+    {
         for surface in windows
             .iter()
             .filter(|w| w.space == crate::scratch::SCRATCH_SPACE && w.mapped)
@@ -1173,7 +1292,10 @@ pub(crate) fn build_scene(
             let half = crate::shell::GHOST_SIZE as f64 * 0.5;
             if let Ok(e) = MemoryRenderBufferRenderElement::from_buffer(
                 renderer,
-                (((pointer.0 - half) * scale).round(), ((pointer.1 - half) * scale).round()),
+                (
+                    ((pointer.0 - half) * scale).round(),
+                    ((pointer.1 - half) * scale).round(),
+                ),
                 &shell.ghost_buffer,
                 Some(1.0),
                 None,
@@ -1236,13 +1358,18 @@ pub(crate) fn build_scene(
             let n = ring.len();
             let open = animations.ring_open();
             let disc = animations.ring(shell);
-            let at = |r: crate::shell::R| ((r.x as f64 * scale).round(), (r.y as f64 * scale).round());
+            let at =
+                |r: crate::shell::R| ((r.x as f64 * scale).round(), (r.y as f64 * scale).round());
             let g = &shell.ring_gfx;
             mem(&mut out, at(ring.label_rect()), &g.label, None, disc);
             let c = (ring.center.0 as f64, ring.center.1 as f64);
             for (i, buf) in g.icons.iter().enumerate().take(n) {
-                let (travel, s, alpha) =
-                    crate::ring::icon_motion(n, i, open, animations.ring_selected(i, ring.selected));
+                let (travel, s, alpha) = crate::ring::icon_motion(
+                    n,
+                    i,
+                    open,
+                    animations.ring_selected(i, ring.selected),
+                );
                 let (x, y) = ring.slot_center(i);
                 let (x, y) = (x as f64, y as f64);
                 let visual = crate::animation::Visual {
@@ -1347,8 +1474,18 @@ pub(crate) fn build_scene(
             }
         }
         let launchpad_open = shell.launchpad.is_some();
-        if (!fullscreen_top || larvis_top) && !launchpad_open && !shell.topbar_hidden && !shell.scratch_open {
-            mem(&mut out, (0.0, 0.0), &shell.topbar_buffer, None, crate::animation::Visual::default());
+        if (!fullscreen_top || larvis_top)
+            && !launchpad_open
+            && !shell.topbar_hidden
+            && !shell.scratch_open
+        {
+            mem(
+                &mut out,
+                (0.0, 0.0),
+                &shell.topbar_buffer,
+                None,
+                crate::animation::Visual::default(),
+            );
             push_glass(
                 &mut out,
                 GlassSpec {
@@ -1376,7 +1513,10 @@ pub(crate) fn build_scene(
                 DockEdge::Left => (-hide, 0.0),
                 DockEdge::Right => (hide, 0.0),
             };
-            let (dock_x, dock_y) = (((sx as f64 + hx) * scale).round(), ((sy as f64 + hy) * scale).round());
+            let (dock_x, dock_y) = (
+                ((sx as f64 + hx) * scale).round(),
+                ((sy as f64 + hy) * scale).round(),
+            );
             if let Some(b) = shell.bounce.as_ref() {
                 if let Some((x, y, size)) = shell.dock_slot_global(b.target) {
                     let (lift, _) = b.offset(Instant::now());
@@ -1390,15 +1530,33 @@ pub(crate) fn build_scene(
                         DockEdge::Left => (x, y + inset - lift),
                         DockEdge::Right => (x + inset * 2.0, y + inset - lift),
                     };
-                    let src = smithay::utils::Rectangle::new((0.0, 0.0).into(), (b.px as f64, b.px as f64).into());
-                    mem(&mut out, ((lx * scale).round(), (ly * scale).round()), &b.buffer, Some(src), crate::animation::Visual::default());
+                    let src = smithay::utils::Rectangle::new(
+                        (0.0, 0.0).into(),
+                        (b.px as f64, b.px as f64).into(),
+                    );
+                    mem(
+                        &mut out,
+                        ((lx * scale).round(), (ly * scale).round()),
+                        &b.buffer,
+                        Some(src),
+                        crate::animation::Visual::default(),
+                    );
                 }
             }
             for (r, key) in &shell.dock_gpu_icons {
-                let Some(texture) = shell.dock_icon_textures.get(key) else { continue };
-                let loc = (dock_x + (r.x as f64 * scale).round(), dock_y + (r.y as f64 * scale).round());
-                let size = ((r.w as f64 * scale).round() as i32, (r.h as f64 * scale).round() as i32);
-                let src = smithay::utils::Rectangle::from_size((key.px as f64, key.px as f64).into());
+                let Some(texture) = shell.dock_icon_textures.get(key) else {
+                    continue;
+                };
+                let loc = (
+                    dock_x + (r.x as f64 * scale).round(),
+                    dock_y + (r.y as f64 * scale).round(),
+                );
+                let size = (
+                    (r.w as f64 * scale).round() as i32,
+                    (r.h as f64 * scale).round() as i32,
+                );
+                let src =
+                    smithay::utils::Rectangle::from_size((key.px as f64, key.px as f64).into());
                 out.push(
                     SceneElement::Texture(
                         smithay::backend::renderer::element::texture::TextureRenderElement::from_texture_buffer(
@@ -1413,7 +1571,13 @@ pub(crate) fn build_scene(
                     .into(),
                 );
             }
-            mem(&mut out, (dock_x, dock_y), &shell.dock_buffer, None, crate::animation::Visual::default());
+            mem(
+                &mut out,
+                (dock_x, dock_y),
+                &shell.dock_buffer,
+                None,
+                crate::animation::Visual::default(),
+            );
             let ox = sx + hx as f32;
             let oy = sy + hy as f32;
             if let Some(&(lr, lrad)) = shell.dock_glass.get(1) {
@@ -1473,8 +1637,18 @@ pub(crate) fn build_scene(
 
 /// Frosted wallpaper over the desktop, faintly letting it through; a plain dim until the
 /// frosted picture is ready. Stretched on the GPU from a small buffer shared with Launchpad.
-fn push_scratch_backdrop(out: &mut Vec<FeatherElement>, renderer: &mut GlesRenderer, shell: &MacShell, progress: f64, view: crate::monitors::Rect, scale: f64) {
-    let size = ((view.w as f64 * scale).round() as i32, (view.h as f64 * scale).round() as i32);
+fn push_scratch_backdrop(
+    out: &mut Vec<FeatherElement>,
+    renderer: &mut GlesRenderer,
+    shell: &MacShell,
+    progress: f64,
+    view: crate::monitors::Rect,
+    scale: f64,
+) {
+    let size = (
+        (view.w as f64 * scale).round() as i32,
+        (view.h as f64 * scale).round() as i32,
+    );
     let loc = (view.x as f64 * scale, view.y as f64 * scale);
     let (buffer, src, alpha) = match shell.launchpad_bg_key {
         Some((_, w, h, _)) => (&shell.launchpad_bg, (w as f64, h as f64), 0.9 * progress),
@@ -1494,13 +1668,39 @@ fn push_scratch_backdrop(out: &mut Vec<FeatherElement>, renderer: &mut GlesRende
 }
 
 /// The surfaces of one layer on this monitor, front first
-fn push_layers(out: &mut Vec<FeatherElement>, renderer: &mut GlesRenderer, shell: &MacShell, layer: smithay::wayland::shell::wlr_layer::Layer, view: crate::monitors::Rect, scale: f64) {
-    for item in shell.layers.iter().filter(|l| l.layer == layer && l.monitor == view) {
+fn push_layers(
+    out: &mut Vec<FeatherElement>,
+    renderer: &mut GlesRenderer,
+    shell: &MacShell,
+    layer: smithay::wayland::shell::wlr_layer::Layer,
+    view: crate::monitors::Rect,
+    scale: f64,
+) {
+    for item in shell
+        .layers
+        .iter()
+        .filter(|l| l.layer == layer && l.monitor == view)
+    {
         for (popup, offset) in PopupManager::popups_for_surface(&item.surface) {
-            let loc = Point::<i32, smithay::utils::Logical>::from(item.loc) + offset - popup.geometry().loc;
-            push_surface_tree(out, renderer, popup.wl_surface(), to_phys_point(loc.x, loc.y, scale), scale, crate::animation::Visual::default());
+            let loc = Point::<i32, smithay::utils::Logical>::from(item.loc) + offset
+                - popup.geometry().loc;
+            push_surface_tree(
+                out,
+                renderer,
+                popup.wl_surface(),
+                to_phys_point(loc.x, loc.y, scale),
+                scale,
+                crate::animation::Visual::default(),
+            );
         }
-        push_surface_tree(out, renderer, &item.surface, to_phys_point(item.loc.0, item.loc.1, scale), scale, crate::animation::Visual::default());
+        push_surface_tree(
+            out,
+            renderer,
+            &item.surface,
+            to_phys_point(item.loc.0, item.loc.1, scale),
+            scale,
+            crate::animation::Visual::default(),
+        );
     }
 }
 
@@ -1537,10 +1737,9 @@ pub(crate) fn push_window(
         // maximized X window goes through the shader too (no corners): it is the one most
         // often upscaled, and the shader samples a magnified buffer bicubically. Fullscreen
         // windows keep direct scan-out (X ones get the full scale there anyway).
-        let round = !win.maximized
-            && !win.fullscreen
-            && (win.has_titlebar() || !win.client_shadow);
-        let upscaled_x11 = win.maximized && !win.fullscreen && crate::xwayland::is_xwayland_surface(surface);
+        let round = !win.maximized && !win.fullscreen && (win.has_titlebar() || !win.client_shadow);
+        let upscaled_x11 =
+            win.maximized && !win.fullscreen && crate::xwayland::is_xwayland_surface(surface);
         let clip = (rounded.is_some() && (round || upscaled_x11)).then(|| {
             let (cx, cy) = win.client_origin();
             let geo = smithay::utils::Rectangle::new(
@@ -1553,7 +1752,11 @@ pub(crate) fn push_window(
             );
             crate::rounded::Clip {
                 geo,
-                radius: if round { crate::theme::WINDOW_CORNER_RADIUS * scale as f32 } else { 0.0 },
+                radius: if round {
+                    crate::theme::WINDOW_CORNER_RADIUS * scale as f32
+                } else {
+                    0.0
+                },
                 all_corners: !win.has_titlebar(),
             }
         });
@@ -1580,14 +1783,21 @@ pub(crate) fn push_window(
         };
         if let Ok(e) = MemoryRenderBufferRenderElement::from_buffer(
             renderer,
-            ((win.x as f64 * scale).round(), (win.y as f64 * scale).round()),
+            (
+                (win.x as f64 * scale).round(),
+                (win.y as f64 * scale).round(),
+            ),
             &win.decoration_buffer,
             Some(visual.alpha),
-            resized.then(|| smithay::utils::Rectangle::from_size((old.0 as f64, old.1 as f64).into())),
-            resized.then(|| (
-                ((win.width as f64 * scale).round() as i32).max(1),
-                ((deco_h as f64 * scale).round() as i32).max(1),
-            ).into()),
+            resized
+                .then(|| smithay::utils::Rectangle::from_size((old.0 as f64, old.1 as f64).into())),
+            resized.then(|| {
+                (
+                    ((win.width as f64 * scale).round() as i32).max(1),
+                    ((deco_h as f64 * scale).round() as i32).max(1),
+                )
+                    .into()
+            }),
             Kind::Unspecified,
         ) {
             out.push(visual.element(SceneElement::Memory(e), scale));
@@ -1602,7 +1812,6 @@ pub(crate) fn push_window(
                 .map(|e| visual.element(SceneElement::Memory(e), scale)),
         );
     }
-
 }
 
 /// Mission Control: windows of the other desktops, scaled into their strip tiles. The
@@ -1619,28 +1828,56 @@ fn push_space_thumbnails(
     animations: &crate::animation::Animations,
     drawn: &mut Vec<u64>,
 ) {
-    let Some(m) = shell.mission.as_ref() else { return };
+    let Some(m) = shell.mission.as_ref() else {
+        return;
+    };
     let (sw, sh) = (shell.screen_w as f64, shell.screen_h as f64);
     for tile in m.tiles.iter().filter(|t| !t.current) {
         let space = tile.space.filter(|s| !animations.in_slide(*s));
-        if space.is_none() && !tile.larvis { continue }
+        if space.is_none() && !tile.larvis {
+            continue;
+        }
         let r = tile.rect;
-        let on_tile = |w: &&ManagedWindow| if tile.larvis { w.larvis } else { !w.pip && Some(w.space) == space };
+        let on_tile = |w: &&ManagedWindow| {
+            if tile.larvis {
+                w.larvis
+            } else {
+                !w.pip && Some(w.space) == space
+            }
+        };
         let (mut x_min, mut x_max) = (0.0_f64, sw);
-        for win in windows.iter().filter(|w| w.mapped && !w.minimized).filter(on_tile) {
+        for win in windows
+            .iter()
+            .filter(|w| w.mapped && !w.minimized)
+            .filter(on_tile)
+        {
             x_min = x_min.min(win.x as f64);
             x_max = x_max.max((win.x + win.width) as f64);
         }
         let span_w = (x_max - x_min).max(1.0);
         let k = ((r.w as f64 - 8.0) / span_w).min((r.h as f64 - 8.0) / sh);
-        let (ox, oy) = (r.x as f64 + (r.w as f64 - span_w * k) * 0.5, r.y as f64 + (r.h as f64 - sh * k) * 0.5);
-        for win in windows.iter().rev().filter(|w| w.mapped && !w.minimized).filter(on_tile) {
-            let center = (win.x as f64 + win.width as f64 * 0.5, win.y as f64 + win.total_height() as f64 * 0.5);
+        let (ox, oy) = (
+            r.x as f64 + (r.w as f64 - span_w * k) * 0.5,
+            r.y as f64 + (r.h as f64 - sh * k) * 0.5,
+        );
+        for win in windows
+            .iter()
+            .rev()
+            .filter(|w| w.mapped && !w.minimized)
+            .filter(on_tile)
+        {
+            let center = (
+                win.x as f64 + win.width as f64 * 0.5,
+                win.y as f64 + win.total_height() as f64 * 0.5,
+            );
             let visual = crate::animation::Visual {
                 scale: k,
                 alpha: animations.mission_progress() as f32,
                 center,
-                offset: (ox + (center.0 - x_min) * k - center.0, oy + center.1 * k - center.1),
+                offset: (
+                    ox + (center.0 - x_min) * k - center.0,
+                    oy + center.1 * k - center.1,
+                ),
             };
             push_window(out, renderer, win, visual, scale, rounded, false);
             drawn.push(win.id);
@@ -1649,41 +1886,74 @@ fn push_space_thumbnails(
 }
 
 /// Above everything: dragged desktop icons, or the icon a program gave its drag
-fn drag_overlay(out: &mut Vec<FeatherElement>, renderer: &mut GlesRenderer, shell: &MacShell, pointer: (f64, f64), scale: f64) {
-    out.extend(shell.desktop.drag_elements((shell.screen_w, shell.screen_h), pointer, scale));
-    if let Some(icon) = shell.desktop.dnd_icon.as_ref().filter(|s| smithay::reexports::wayland_server::Resource::is_alive(*s)) {
+fn drag_overlay(
+    out: &mut Vec<FeatherElement>,
+    renderer: &mut GlesRenderer,
+    shell: &MacShell,
+    pointer: (f64, f64),
+    scale: f64,
+) {
+    out.extend(
+        shell
+            .desktop
+            .drag_elements((shell.screen_w, shell.screen_h), pointer, scale),
+    );
+    if let Some(icon) = shell
+        .desktop
+        .dnd_icon
+        .as_ref()
+        .filter(|s| smithay::reexports::wayland_server::Resource::is_alive(*s))
+    {
         let location = to_phys_point(pointer.0 as i32, pointer.1 as i32, scale);
-        push_surface_tree(out, renderer, icon, location, scale, crate::animation::Visual::default());
+        push_surface_tree(
+            out,
+            renderer,
+            icon,
+            location,
+            scale,
+            crate::animation::Visual::default(),
+        );
     }
 }
 
-/// Reads back our own output (not the host screen) into a PNG for visual tests
+/// Captures the same elements as the host window without reading its EGL back buffer.
 fn save_screenshot(
     renderer: &mut GlesRenderer,
-    fb: &<GlesRenderer as smithay::backend::renderer::RendererSuper>::Framebuffer<'_>,
-    w: i32,
-    h: i32,
+    elements: &[OutputElement],
+    size: (i32, i32),
+    clear: Color32F,
     path: &std::path::Path,
 ) {
-    use smithay::backend::{allocator::Fourcc, renderer::ExportMem};
-    let region = smithay::utils::Rectangle::from_size((w, h).into());
-    let saved = renderer
-        .copy_framebuffer(fb, region, Fourcc::Abgr8888)
-        .ok()
-        .and_then(|map| renderer.map_texture(&map).ok().map(|b| b.to_vec()))
-        .and_then(|mut data| {
-            // GL reads rows bottom-up
-            let stride = w as usize * 4;
-            let rows: Vec<Vec<u8>> = data.chunks_exact(stride).map(|r| r.to_vec()).collect();
-            data.clear();
-            for r in rows.into_iter().rev() {
-                data.extend_from_slice(&r);
-            }
-            tiny_skia::Pixmap::from_vec(data, tiny_skia::IntSize::from_wh(w as u32, h as u32)?)
-        })
-        .map(|pm| pm.save_png(path).is_ok())
-        .unwrap_or(false);
-    tracing::info!("Скриншот {} → {}", path.display(), if saved { "сохранён" } else { "ошибка" });
+    use smithay::backend::{
+        allocator::Fourcc,
+        renderer::{damage::OutputDamageTracker, Bind, ExportMem, Offscreen},
+    };
+    let saved = (|| {
+        let mut texture: smithay::backend::renderer::gles::GlesTexture =
+            renderer.create_buffer(Fourcc::Abgr8888, size.into()).ok()?;
+        let mut fb = renderer.bind(&mut texture).ok()?;
+        OutputDamageTracker::new(size, 1.0, smithay::utils::Transform::Normal)
+            .render_output(renderer, &mut fb, 0, elements, clear)
+            .ok()?;
+        let region = smithay::utils::Rectangle::from_size(size.into());
+        let map = renderer
+            .copy_framebuffer(&fb, region, Fourcc::Abgr8888)
+            .ok()?;
+        // Offscreen output uses top-down rows, as in the compositor's screenshot path.
+        let data = renderer.map_texture(&map).ok()?.to_vec();
+        let size = tiny_skia::IntSize::from_wh(size.0 as u32, size.1 as u32)?;
+        tiny_skia::Pixmap::from_vec(data, size)?.save_png(path).ok()
+    })()
+    .is_some();
+    tracing::info!(
+        "Скриншот {} → {}",
+        path.display(),
+        if saved {
+            "сохранён"
+        } else {
+            "ошибка"
+        }
+    );
 }
 
 fn send_window_frames(win: &ManagedWindow, time: u32) {
@@ -1697,7 +1967,9 @@ fn send_window_frames(win: &ManagedWindow, time: u32) {
 
 /// Some surface of the window (or of its popups) asked for a frame callback
 pub(crate) fn window_waits_for_frame(win: &ManagedWindow) -> bool {
-    let Some(surface) = win.wl_surface() else { return false };
+    let Some(surface) = win.wl_surface() else {
+        return false;
+    };
     std::iter::once(surface.clone())
         .chain(PopupManager::popups_for_surface(surface).map(|(p, _)| p.wl_surface().clone()))
         .any(|s| surface_waits_for_frame(&s))
@@ -1710,7 +1982,13 @@ fn surface_waits_for_frame(surface: &WlSurface) -> bool {
         (),
         |_, _, &()| TraversalAction::DoChildren(()),
         |_, states, &()| {
-            if !states.cached_state.get::<SurfaceAttributes>().current().frame_callbacks.is_empty() {
+            if !states
+                .cached_state
+                .get::<SurfaceAttributes>()
+                .current()
+                .frame_callbacks
+                .is_empty()
+            {
                 waits.set(true);
             }
         },
@@ -1747,13 +2025,36 @@ impl FeatherCompositor {
             self.lock.splash.paint(&mut self.fonts, self.scale_factor);
             profile.step("boot-splash");
         }
-        if self.lock.active {self.shell.ensure_wallpaper_rendered();let status=crate::session_lock::LockStatus::new(self.shell.battery,self.shell.cc.wifi.available.then_some(self.shell.wifi_enabled));self.lock.paint(&mut self.fonts,self.scale_factor,&self.active_layout_name,status,(self.shell.screen_w,self.shell.screen_h));profile.step("lock");return;}
+        if self.lock.active {
+            self.shell.ensure_wallpaper_rendered();
+            let status = crate::session_lock::LockStatus::new(
+                self.shell.battery,
+                self.shell
+                    .cc
+                    .wifi
+                    .available
+                    .then_some(self.shell.wifi_enabled),
+            );
+            self.lock.paint(
+                &mut self.fonts,
+                self.scale_factor,
+                &self.active_layout_name,
+                status,
+                (self.shell.screen_w, self.shell.screen_h),
+            );
+            profile.step("lock");
+            return;
+        }
         let screen = (self.shell.screen_w, self.shell.screen_h);
-        self.audio_hud.paint(&mut self.fonts, self.scale_factor, screen);
-        self.banner.paint(&mut self.fonts, self.scale_factor, screen);
-        self.drop_shelf.paint(&mut self.fonts, self.scale_factor, screen);
+        self.audio_hud
+            .paint(&mut self.fonts, self.scale_factor, screen);
+        self.banner
+            .paint(&mut self.fonts, self.scale_factor, screen);
+        self.drop_shelf
+            .paint(&mut self.fonts, self.scale_factor, screen);
         // Kept while the Подложка has windows, so that it opens with its frosted glass at once
-        self.shell.scratch_backdrop = self.animations.scratch_progress() > 0.0 || self.shell.scratch_count > 0;
+        self.shell.scratch_backdrop =
+            self.animations.scratch_progress() > 0.0 || self.shell.scratch_count > 0;
         profile.step("audio-hud");
         let active_title = self.active_window_title();
         self.shell.ensure_wallpaper_rendered();
@@ -1770,8 +2071,11 @@ impl FeatherCompositor {
                 self.shell.set_menu_context(ctx);
             }
             profile.step("model");
-            self.shell
-                .ensure_topbar_rendered(&mut self.fonts, &active_title, &self.active_layout_name);
+            self.shell.ensure_topbar_rendered(
+                &mut self.fonts,
+                &active_title,
+                &self.active_layout_name,
+            );
             profile.step("topbar");
             self.shell.ensure_dock_rendered(&mut self.fonts);
             profile.step("dock");
@@ -1789,12 +2093,19 @@ impl FeatherCompositor {
             self.shell.ensure_launchpad_bg();
         }
         if let Some(lp) = self.shell.launchpad.as_mut() {
-            lp.ensure_rendered(&mut self.fonts, self.shell.raster.as_ref(), &self.app_registry);
+            lp.ensure_rendered(
+                &mut self.fonts,
+                self.shell.raster.as_ref(),
+                &self.app_registry,
+            );
         }
         profile.step("launchpad");
         if self.shell.has_visible_overlay() {
-            self.shell
-                .ensure_overlay_rendered(&mut self.fonts, &self.app_registry, &self.active_layout_name);
+            self.shell.ensure_overlay_rendered(
+                &mut self.fonts,
+                &self.app_registry,
+                &self.active_layout_name,
+            );
         }
 
         self.auth.ensure_rendered(&mut self.fonts);
@@ -1810,7 +2121,52 @@ impl FeatherCompositor {
                 settings: &self.system_settings,
                 first_run: &self.first_run,
                 shortcuts_guide: &self.shortcuts_guide,
-                settings_context: crate::system_settings::Context {power:self.power.preferences,power_ready:self.power.ready,system:self.system_preferences.clone(),pointer:self.pointer_config.clone(),pointer_managed:self.pointer_managed,keyboard:&self.keyboard_config,active:self.active_layout_index,animations:self.animations.enabled(),dock_zoom:self.shell.dock_zoom_enabled,restore_session:self.restore_session,battery:self.shell.battery,clipboard_history:self.clip_history.enabled,scale:self.scale_factor,xwayland_hidpi:self.xwayland_hidpi,display_name:&self.display_name,monitors:self.monitors.iter().map(|m|m.info.clone()).collect(),modes:&self.display_modes,current:crate::system_settings::Mode{width:self.phys_w,height:self.phys_h,refresh:self.refresh_mhz},direct:self.backend.is_drm(),wallpaper:self.shell.theme,wallpaper_image:self.shell.wallpaper_image.as_ref(),wallpaper_prefs:self.shell.wallpaper_prefs,wallpaper_preview:self.shell.wallpaper_preview.clone(),dnd:self.shell.dnd_active(),dnd_schedule:self.shell.dnd_schedule,notify_sounds:self.shell.notify_sounds,dnd_urgent:self.shell.dnd_urgent,sounds:self.sound_preferences,audio:self.shell.cc.audio.clone(),wifi:self.shell.cc.wifi.clone(),bluetooth:self.shell.cc.bluetooth.clone(),hot_corners:self.hot_corners.actions,night:self.night.prefs,night_active:self.night.active(),notify_apps:&self.shell.notify_apps,screen_capture_policy:self.screen_capture_policy,screen_capture_cursor:self.screen_capture_cursor,screen_capture_apps:&self.screen_capture_apps,sticky_keys:self.sticky_keys},
+                settings_context: crate::system_settings::Context {
+                    power: self.power.preferences,
+                    power_ready: self.power.ready,
+                    system: self.system_preferences.clone(),
+                    pointer: self.pointer_config.clone(),
+                    pointer_managed: self.pointer_managed,
+                    keyboard: &self.keyboard_config,
+                    active: self.active_layout_index,
+                    animations: self.animations.enabled(),
+                    dock_zoom: self.shell.dock_zoom_enabled,
+                    restore_session: self.restore_session,
+                    battery: self.shell.battery,
+                    clipboard_history: self.clip_history.enabled,
+                    scale: self.scale_factor,
+                    xwayland_hidpi: self.xwayland_hidpi,
+                    display_name: &self.display_name,
+                    monitors: self.display_previews(),
+                    virtual_displays: self.virtual_displays.is_some(),
+                    modes: &self.display_modes,
+                    current: crate::system_settings::Mode {
+                        width: self.phys_w,
+                        height: self.phys_h,
+                        refresh: self.refresh_mhz,
+                    },
+                    direct: self.backend.is_drm(),
+                    wallpaper: self.shell.theme,
+                    wallpaper_image: self.shell.wallpaper_image.as_ref(),
+                    wallpaper_prefs: self.shell.wallpaper_prefs,
+                    wallpaper_preview: self.shell.wallpaper_preview.clone(),
+                    dnd: self.shell.dnd_active(),
+                    dnd_schedule: self.shell.dnd_schedule,
+                    notify_sounds: self.shell.notify_sounds,
+                    dnd_urgent: self.shell.dnd_urgent,
+                    sounds: self.sound_preferences,
+                    audio: self.shell.cc.audio.clone(),
+                    wifi: self.shell.cc.wifi.clone(),
+                    bluetooth: self.shell.cc.bluetooth.clone(),
+                    hot_corners: self.hot_corners.actions,
+                    night: self.night.prefs,
+                    night_active: self.night.active(),
+                    notify_apps: &self.shell.notify_apps,
+                    screen_capture_policy: self.screen_capture_policy,
+                    screen_capture_cursor: self.screen_capture_cursor,
+                    screen_capture_apps: &self.screen_capture_apps,
+                    sticky_keys: self.sticky_keys,
+                },
                 notes_text: &self.notes_buffer,
                 rss_mb: self.shell.last_rss_mb,
                 window_count: visible_count,
@@ -1822,11 +2178,21 @@ impl FeatherCompositor {
             };
             for win in &mut self.windows {
                 if win.is_visible() {
-                    if win.app_id=="builtin.settings"{
+                    if win.app_id == "builtin.settings" {
                         if win.dirty {
-                            let ticket=std::sync::Arc::new(());
-                            let job=crate::system_settings::FrameJob::new(std::sync::Arc::downgrade(&ticket),&self.system_settings,&ctx.settings_context,win);
-                            if self.shell.raster.as_ref().is_some_and(|worker|worker.submit(crate::raster::Job::Settings(job))){win.settings_ticket=Some(ticket);win.dirty=false;}
+                            let ticket = std::sync::Arc::new(());
+                            let job = crate::system_settings::FrameJob::new(
+                                std::sync::Arc::downgrade(&ticket),
+                                &self.system_settings,
+                                &ctx.settings_context,
+                                win,
+                            );
+                            if self.shell.raster.as_ref().is_some_and(|worker| {
+                                worker.submit(crate::raster::Job::Settings(job))
+                            }) {
+                                win.settings_ticket = Some(ticket);
+                                win.dirty = false;
+                            }
                         }
                         continue;
                     }
@@ -1860,17 +2226,26 @@ impl FeatherCompositor {
                 return;
             }
             if self.needs_redraw {
-                for h in &mut d.heads { h.dirty = true; }
+                for h in &mut d.heads {
+                    h.dirty = true;
+                }
             }
             // Under the lock every free head renders at once: none may keep the desktop
             if lock {
-                for h in &mut d.heads { h.render_at = None; }
+                for h in &mut d.heads {
+                    h.render_at = None;
+                }
             }
             let now = Instant::now();
             let waiting = d.heads.iter().filter(|h| h.dirty && !h.pending);
-            if !waiting.clone().any(|h| h.render_at.is_none_or(|t| now >= t)) {
+            if !waiting
+                .clone()
+                .any(|h| h.render_at.is_none_or(|t| now >= t))
+            {
                 wait_until = waiting.filter_map(|h| h.render_at).min();
-                if wait_until.is_none() { return; }
+                if wait_until.is_none() {
+                    return;
+                }
             }
         } else if !self.needs_redraw || self.frame_pending {
             return;
@@ -1899,14 +2274,20 @@ impl FeatherCompositor {
         self.shell.upload_wallpaper(self.backend.renderer());
         self.shell.upload_dock_icons(self.backend.renderer());
         if !self.lock.active {
-            self.shell.desktop.ensure_layout((self.shell.screen_w, self.shell.screen_h));
-            self.shell.desktop.request_tiles(self.shell.raster.as_ref(), &self.app_registry);
+            self.shell
+                .desktop
+                .ensure_layout((self.shell.screen_w, self.shell.screen_h));
+            self.shell
+                .desktop
+                .request_tiles(self.shell.raster.as_ref(), &self.app_registry);
             if self.shell.desktop.upload(self.backend.renderer()) {
                 if let Some(worker) = self.shell.raster.as_ref() {
                     worker.submit(crate::raster::Job::Reclaim);
                 }
             }
-            self.needs_redraw = self.animations.advance(&self.windows, &self.shell, Instant::now())
+            self.needs_redraw = self
+                .animations
+                .advance(&self.windows, &self.shell, Instant::now())
                 || self.auth.animating()
                 || shelf_anim;
             self.finish_mission();
@@ -1949,25 +2330,39 @@ impl FeatherCompositor {
         self.frame_cost = (cpu_time + gpu_time).max(self.frame_cost.mul_f64(0.95));
         let swap_time = match presented {
             Some(swap) => {
-                if self.lock.active && !self.backend.is_drm() {self.lock.protected_frame=true;}
+                if self.lock.active && !self.backend.is_drm() {
+                    self.lock.protected_frame = true;
+                }
                 self.mark_frame_in_flight();
                 // Clients start their next frame while ours is being presented; in DRM only
                 // those of the heads that queued one (each keeps its own rate)
                 let heads = std::mem::take(&mut self.frame_heads);
                 self.send_frame_callbacks_on(self.backend.is_drm().then_some(&heads[..]));
                 self.frame_heads = heads;
-                if !self.idle_heads.is_empty() { self.schedule_idle_frame_callbacks(Some(self.idle_heads.clone())); }
+                if !self.idle_heads.is_empty() {
+                    self.schedule_idle_frame_callbacks(Some(self.idle_heads.clone()));
+                }
                 Some(swap)
             }
             None => {
                 if self.lock.active && !self.lock.display_protected {
-                    if let crate::backend::Backend::Drm(d)=&mut self.backend {
-                        if let Err(e)=d.clear_all(){tracing::error!("Не удалось скрыть вывод при ошибке блокировки: {e}");}
+                    if let crate::backend::Backend::Drm(d) = &mut self.backend {
+                        if let Err(e) = d.clear_all() {
+                            tracing::error!("Не удалось скрыть вывод при ошибке блокировки: {e}");
+                        }
                     }
                 }
-                if self.lock.active && self.lock.protected_frame && !self.backend.is_drm(){self.lock_presented();}
-                if self.lock.active && matches!(&self.backend,crate::backend::Backend::Drm(d) if !d.heads.is_empty()&&d.heads.iter().all(|h|h.protected)){self.lock.protected_frame=true;self.lock_presented();}
-                let heads = (self.backend.is_drm() && !self.idle_heads.is_empty()).then(|| self.idle_heads.clone());
+                if self.lock.active && self.lock.protected_frame && !self.backend.is_drm() {
+                    self.lock_presented();
+                }
+                if self.lock.active
+                    && matches!(&self.backend,crate::backend::Backend::Drm(d) if !d.heads.is_empty()&&d.heads.iter().all(|h|h.protected))
+                {
+                    self.lock.protected_frame = true;
+                    self.lock_presented();
+                }
+                let heads = (self.backend.is_drm() && !self.idle_heads.is_empty())
+                    .then(|| self.idle_heads.clone());
                 self.schedule_idle_frame_callbacks(heads);
                 None
             }
@@ -1980,9 +2375,15 @@ impl FeatherCompositor {
 
     /// Nested: render into the host window; returns the swap duration if a frame was submitted
     fn render_winit(&mut self) -> Option<Duration> {
-        let view=self.monitors.iter().find(|m|self.preview_monitor.as_ref()==Some(&m.info.name)).or_else(||self.primary_monitor()).map(|m|m.info.clone())?;
+        let view = self
+            .monitors
+            .iter()
+            .find(|m| self.preview_monitor.as_ref() == Some(&m.info.name))
+            .or_else(|| self.primary_monitor())
+            .map(|m| m.info.clone())?;
 
-        let draw_pointer = self.larvis_desktop && !self.larvis_manual_input && !self.pointer_locked();
+        let draw_pointer =
+            self.larvis_desktop && !self.larvis_manual_input && !self.pointer_locked();
         let scale = self.scale_factor;
         let now = Instant::now();
         let splash_opaque = self.lock.splash.is_opaque(now);
@@ -2007,7 +2408,18 @@ impl FeatherCompositor {
         let crate::backend::Backend::Winit(backend) = &mut self.backend else {
             return None;
         };
-        let output = self.monitors.iter().find(|m| m.info.name == view.name).map(|m| m.output.clone());
+        let host = backend.window_size();
+        let size = (host.w, host.h);
+        let virtual_viewport = self
+            .virtual_displays
+            .is_some()
+            .then(|| crate::monitors::virtual_viewport(view.rect, size));
+        let oriented = view.rotation.size((view.mode.width, view.mode.height));
+        let output = self
+            .monitors
+            .iter()
+            .find(|m| m.info.name == view.name)
+            .map(|m| m.output.clone());
         let mut feedback = None;
         // Smithay's target bind resizes the native window but leaves EGL surfaceless.
         // Keep the handle only until submit (which may recreate the EGLSurface).
@@ -2025,7 +2437,10 @@ impl FeatherCompositor {
             // applied native resize, and no swap can replace the surface in this scope.
             let current = unsafe {
                 smithay::backend::egl::ffi::egl::MakeCurrent(
-                    display.handle, surface, surface, renderer.egl_context().get_context_handle(),
+                    display.handle,
+                    surface,
+                    surface,
+                    renderer.egl_context().get_context_handle(),
                 ) == smithay::backend::egl::ffi::egl::TRUE
             };
             if !current {
@@ -2041,31 +2456,72 @@ impl FeatherCompositor {
             // Texture import/readback can unbind the output between frames. Mesa's
             // BUFFER_AGE_EXT query requires the output to be current, even after bind().
             let mut age = 0;
-            if renderer.egl_context().display().supports_damage() { unsafe {
-                if smithay::backend::egl::ffi::egl::QuerySurface(
-                    display.handle, surface, smithay::backend::egl::ffi::egl::BUFFER_AGE_EXT as i32,
-                    &mut age,
-                ) != smithay::backend::egl::ffi::egl::TRUE {
-                    age = 0;
+            if renderer.egl_context().display().supports_damage() {
+                unsafe {
+                    if smithay::backend::egl::ffi::egl::QuerySurface(
+                        display.handle,
+                        surface,
+                        smithay::backend::egl::ffi::egl::BUFFER_AGE_EXT as i32,
+                        &mut age,
+                    ) != smithay::backend::egl::ffi::egl::TRUE
+                    {
+                        age = 0;
+                    }
                 }
-            } }
+            }
             let pointer = (self.pointer_location.x, self.pointer_location.y);
             let mut drawn = Vec::new();
-            let elements = if self.power.blanked || splash_opaque {Vec::new()} else if self.lock.active {
-                self.lock.monitor_elements(renderer,scale,&view,self.shell.wallpaper_texture.as_ref().map(|t|(t,self.shell.wallpaper_texture_size)))
+            let elements = if self.power.blanked || splash_opaque {
+                Vec::new()
+            } else if self.lock.active {
+                self.lock.monitor_elements(
+                    renderer,
+                    scale,
+                    &view,
+                    self.shell
+                        .wallpaper_texture
+                        .as_ref()
+                        .map(|t| (t, self.shell.wallpaper_texture_size)),
+                )
             } else {
                 let head_name = view.name.as_str();
                 let screen = (self.shell.screen_w, self.shell.screen_h);
-                let mut elements = if view.primary {self.auth.elements(renderer, scale, screen, (self.phys_w, self.phys_h))}else{Vec::new()};
+                let mut elements = if view.primary {
+                    self.auth.elements(renderer, scale, screen, oriented)
+                } else {
+                    Vec::new()
+                };
                 if view.primary {
-                    elements.extend(self.banner.elements(renderer, scale, screen, self.glass.as_mut().map(|g| (g, head_name))));
-                    elements.extend(self.audio_hud.elements(renderer, scale, screen, self.glass.as_mut().map(|g| (g, head_name))));
+                    elements.extend(self.banner.elements(
+                        renderer,
+                        scale,
+                        screen,
+                        self.glass.as_mut().map(|g| (g, head_name)),
+                    ));
+                    elements.extend(self.audio_hud.elements(
+                        renderer,
+                        scale,
+                        screen,
+                        self.glass.as_mut().map(|g| (g, head_name)),
+                    ));
                 }
                 if draw_pointer {
                     elements.extend(cursor_elements(renderer, &mut self.cursor, pointer, scale));
                 }
-                elements.extend(crate::screenshot::overlay(renderer, self.screenshot_select.as_ref(), pointer, scale, (self.phys_w, self.phys_h)));
-                elements.extend(crate::screencast::overlay(renderer, &self.screencast, scale, (self.phys_w, self.phys_h), self.glass.as_mut().map(|g| (g, head_name))));
+                elements.extend(crate::screenshot::overlay(
+                    renderer,
+                    self.screenshot_select.as_ref(),
+                    pointer,
+                    scale,
+                    oriented,
+                ));
+                elements.extend(crate::screencast::overlay(
+                    renderer,
+                    &self.screencast,
+                    scale,
+                    oriented,
+                    self.glass.as_mut().map(|g| (g, head_name)),
+                ));
                 drag_overlay(&mut elements, renderer, &self.shell, pointer, scale);
                 elements.extend(build_scene(
                     renderer,
@@ -2084,23 +2540,86 @@ impl FeatherCompositor {
             };
             // Nested shows one view at a time
             self.shown_windows = vec![(view.name.clone(), drawn.clone())];
-            let mut elements=if self.lock.active {output_elements(elements,crate::monitors::Rect{x:0,y:0,..view.rect},scale)}else{output_elements(elements,view.rect,scale)};
+            let mut elements = if self.lock.active {
+                output_elements(
+                    elements,
+                    crate::monitors::Rect {
+                        x: 0,
+                        y: 0,
+                        ..view.rect
+                    },
+                    scale,
+                )
+            } else {
+                output_elements(elements, view.rect, scale)
+            };
             if !self.power.blanked && self.lock.splash.active {
                 let mut sp = output_elements(
-                    self.lock.splash.elements(renderer, scale, (view.rect.w, view.rect.h), now),
-                    crate::monitors::Rect { x: 0, y: 0, ..view.rect },
+                    self.lock
+                        .splash
+                        .elements(renderer, scale, (view.rect.w, view.rect.h), now),
+                    crate::monitors::Rect {
+                        x: 0,
+                        y: 0,
+                        ..view.rect
+                    },
                     scale,
                 );
                 sp.extend(elements);
                 elements = sp;
             }
-            let result = match self
-                .damage_tracker
-                .render_output(renderer, &mut framebuffer, age.max(0) as usize, &elements, if self.power.blanked||self.lock.active||self.lock.splash.active {Color32F::new(0.0,0.0,0.0,1.0)}else{CLEAR_COLOR})
+            if let Some((viewport, fit_scale)) = virtual_viewport {
+                let crop = smithay::utils::Rectangle::new(
+                    (viewport.x, viewport.y).into(),
+                    (viewport.w, viewport.h).into(),
+                );
+                elements = elements
+                    .into_iter()
+                    .filter_map(|element| {
+                        let OutputElement::View(element) = element else {
+                            return None;
+                        };
+                        let resized = RescaleRenderElement::from_element(
+                            element,
+                            (0, 0).into(),
+                            fit_scale / scale,
+                        );
+                        let moved = RelocateRenderElement::from_element(
+                            resized,
+                            (viewport.x, viewport.y),
+                            Relocate::Relative,
+                        );
+                        CropRenderElement::from_element(moved, 1.0, crop)
+                            .map(OutputElement::Virtual)
+                    })
+                    .collect();
+            }
+            let clear = if virtual_viewport.is_some()
+                || self.power.blanked
+                || self.lock.active
+                || self.lock.splash.active
             {
+                Color32F::new(0.0, 0.0, 0.0, 1.0)
+            } else {
+                CLEAR_COLOR
+            };
+            if let Some(path) = self.screenshot_request.take() {
+                save_screenshot(renderer, &elements, size, clear, &path);
+                // Repaint the window after the screenshot switched EGL draw targets.
+                age = 0;
+            }
+            match self.damage_tracker.render_output(
+                renderer,
+                &mut framebuffer,
+                age.max(0) as usize,
+                &elements,
+                clear,
+            ) {
                 Ok(res) => {
                     if res.damage.is_some_and(|d| !d.is_empty()) {
-                        feedback = output.as_ref().map(|o| take_presentation_feedback(o, &self.windows, &drawn, &res.states));
+                        feedback = output.as_ref().map(|o| {
+                            take_presentation_feedback(o, &self.windows, &drawn, &res.states)
+                        });
                     }
                     res.damage.cloned()
                 }
@@ -2108,17 +2627,7 @@ impl FeatherCompositor {
                     tracing::warn!("Ошибка рендера: {err:?}");
                     None
                 }
-            };
-            if let Some(path) = self.screenshot_request.take() {
-                save_screenshot(renderer, &framebuffer, self.phys_w, self.phys_h, &path);
-                // Readback switches to a surfaceless context. Restore the output target before
-                // swapping; otherwise EGL can lose the window surface after a debug capture.
-                use smithay::backend::renderer::{Renderer, Frame};
-                if let Ok(frame) = renderer.render(&mut framebuffer, (self.phys_w, self.phys_h).into(), smithay::utils::Transform::Flipped180) {
-                    let _ = frame.finish();
-                }
             }
-            result
         };
         match damage {
             Some(damage) if !damage.is_empty() => {
@@ -2130,8 +2639,10 @@ impl FeatherCompositor {
                 backend.window().request_redraw();
                 // The host's vblank is unknown here: the frame counts as shown at submit
                 if let Some(mut feedback) = feedback {
-                    let refresh = refresh_period(self.refresh_mhz)
-                        .map_or(smithay::wayland::presentation::Refresh::Unknown, smithay::wayland::presentation::Refresh::fixed);
+                    let refresh = refresh_period(self.refresh_mhz).map_or(
+                        smithay::wayland::presentation::Refresh::Unknown,
+                        smithay::wayland::presentation::Refresh::fixed,
+                    );
                     let now = smithay::utils::Clock::<smithay::utils::Monotonic>::new().now();
                     feedback.presented(now, refresh, 0, smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind::empty());
                 }
@@ -2145,9 +2656,12 @@ impl FeatherCompositor {
     fn render_drm(&mut self) -> Option<Duration> {
         let pointer_locked = self.pointer_locked();
         use smithay::backend::drm::compositor::{FrameFlags, PrimaryPlaneElement};
-        let crate::backend::Backend::Drm(d)=&mut self.backend else{return None};
-        let scale=self.scale_factor;let pointer=(self.pointer_location.x,self.pointer_location.y);
-        let vrr_policy: u8 = * {
+        let crate::backend::Backend::Drm(d) = &mut self.backend else {
+            return None;
+        };
+        let scale = self.scale_factor;
+        let pointer = (self.pointer_location.x, self.pointer_location.y);
+        let vrr_policy: u8 = *{
             static POLICY: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
             POLICY.get_or_init(|| match std::env::var("FEATHER_VRR").as_deref() {
                 Ok("0" | "off" | "false") => 0,
@@ -2155,22 +2669,29 @@ impl FeatherCompositor {
                 _ => 1, // auto: enable VRR for fullscreen windows
             })
         };
-        let t=Instant::now();let mut submitted=false;let mut direct_scanouts=0u32;
-        self.shown_windows.retain(|(n,_)|d.heads.iter().any(|h|h.name==*n));
+        let t = Instant::now();
+        let mut submitted = false;
+        let mut direct_scanouts = 0u32;
+        self.shown_windows
+            .retain(|(n, _)| d.heads.iter().any(|h| h.name == *n));
         if let Some(g) = self.glass.as_mut() {
             g.retain_heads(|name| d.heads.iter().any(|h| h.name == name));
         }
         self.frame_heads.clear();
         self.idle_heads.clear();
-        let start=Instant::now();
+        let start = Instant::now();
         for head in &mut d.heads {
-            if head.pending || !head.dirty || head.render_at.is_some_and(|at|start<at) {continue;}
-            head.dirty=false;
-            head.render_at=None;
-            let Some(m)=self.monitors.iter().find(|m|m.info.name==head.name)else{continue};
-            let info=&m.info;
-            let now=Instant::now();
-            let splash_opaque=self.lock.splash.is_opaque(now);
+            if head.pending || !head.dirty || head.render_at.is_some_and(|at| start < at) {
+                continue;
+            }
+            head.dirty = false;
+            head.render_at = None;
+            let Some(m) = self.monitors.iter().find(|m| m.info.name == head.name) else {
+                continue;
+            };
+            let info = &m.info;
+            let now = Instant::now();
+            let splash_opaque = self.lock.splash.is_opaque(now);
             let fullscreen_on_head = !self.lock.active
                 && !self.lock.splash.active
                 && !self.shell.has_visible_overlay()
@@ -2184,14 +2705,40 @@ impl FeatherCompositor {
                 _ => fullscreen_on_head,
             };
             head.set_vrr(want_vrr);
-            let mut drawn=Vec::new();
-            let mut elements=if splash_opaque {
+            let mut drawn = Vec::new();
+            let mut elements = if splash_opaque {
                 Vec::new()
             } else if self.lock.active {
-                let mut e=cursor_elements(&mut d.renderer,&mut self.cursor,(pointer.0-info.rect.x as f64,pointer.1-info.rect.y as f64),scale);
-                e.extend(self.lock.monitor_elements(&mut d.renderer,scale,info,self.shell.wallpaper_texture.as_ref().map(|t|(t,self.shell.wallpaper_texture_size))));
-                output_elements(e,crate::monitors::Rect{x:0,y:0,..info.rect},scale)
-            }else{
+                let mut e = cursor_elements(
+                    &mut d.renderer,
+                    &mut self.cursor,
+                    (
+                        pointer.0 - info.rect.x as f64,
+                        pointer.1 - info.rect.y as f64,
+                    ),
+                    scale,
+                );
+                e.extend(
+                    self.lock.monitor_elements(
+                        &mut d.renderer,
+                        scale,
+                        info,
+                        self.shell
+                            .wallpaper_texture
+                            .as_ref()
+                            .map(|t| (t, self.shell.wallpaper_texture_size)),
+                    ),
+                );
+                output_elements(
+                    e,
+                    crate::monitors::Rect {
+                        x: 0,
+                        y: 0,
+                        ..info.rect
+                    },
+                    scale,
+                )
+            } else {
                 let d_renderer = &mut d.renderer;
                 prepare_glass(
                     self.glass.as_mut(),
@@ -2210,27 +2757,79 @@ impl FeatherCompositor {
                 );
                 let head_name = head.name.as_str();
                 let screen = (self.shell.screen_w, self.shell.screen_h);
-                let mut e=if pointer_locked {Vec::new()} else {cursor_elements(&mut d.renderer,&mut self.cursor,pointer,scale)};
+                let oriented = head.rotation.size(head.size);
+                let mut e = if pointer_locked {
+                    Vec::new()
+                } else {
+                    cursor_elements(&mut d.renderer, &mut self.cursor, pointer, scale)
+                };
                 if info.primary {
-                    e.extend(self.auth.elements(&mut d.renderer,scale,screen,(self.phys_w,self.phys_h)));
-                    e.extend(self.banner.elements(&mut d.renderer,scale,screen,self.glass.as_mut().map(|g|(g,head_name))));
-                    e.extend(self.audio_hud.elements(&mut d.renderer,scale,screen,self.glass.as_mut().map(|g|(g,head_name))));
-                    e.extend(crate::screenshot::overlay(&mut d.renderer,self.screenshot_select.as_ref(),pointer,scale,(self.phys_w,self.phys_h)));
-                    e.extend(crate::screencast::overlay(&mut d.renderer,&self.screencast,scale,(self.phys_w,self.phys_h),self.glass.as_mut().map(|g|(g,head_name))));
+                    e.extend(self.auth.elements(&mut d.renderer, scale, screen, oriented));
+                    e.extend(self.banner.elements(
+                        &mut d.renderer,
+                        scale,
+                        screen,
+                        self.glass.as_mut().map(|g| (g, head_name)),
+                    ));
+                    e.extend(self.audio_hud.elements(
+                        &mut d.renderer,
+                        scale,
+                        screen,
+                        self.glass.as_mut().map(|g| (g, head_name)),
+                    ));
+                    e.extend(crate::screenshot::overlay(
+                        &mut d.renderer,
+                        self.screenshot_select.as_ref(),
+                        pointer,
+                        scale,
+                        oriented,
+                    ));
+                    e.extend(crate::screencast::overlay(
+                        &mut d.renderer,
+                        &self.screencast,
+                        scale,
+                        oriented,
+                        self.glass.as_mut().map(|g| (g, head_name)),
+                    ));
                 }
-                drag_overlay(&mut e,&mut d.renderer,&self.shell,pointer,scale);
-                e.extend(build_scene(&mut d.renderer,&self.shell,&self.windows,scale,pointer,self.rounded_program.as_ref(),&self.animations,info.rect,&mut drawn,&self.drop_shelf,self.glass.as_mut().map(|g|(g,head_name))));
-                output_elements(e,info.rect,scale)
+                drag_overlay(&mut e, &mut d.renderer, &self.shell, pointer, scale);
+                e.extend(build_scene(
+                    &mut d.renderer,
+                    &self.shell,
+                    &self.windows,
+                    scale,
+                    pointer,
+                    self.rounded_program.as_ref(),
+                    &self.animations,
+                    info.rect,
+                    &mut drawn,
+                    &self.drop_shelf,
+                    self.glass.as_mut().map(|g| (g, head_name)),
+                ));
+                output_elements(e, info.rect, scale)
             };
             // A head still waiting for its vblank keeps the windows of its last frame
-            match self.shown_windows.iter_mut().find(|(n,_)|*n==head.name){
-                Some((_,ids))=>*ids=drawn.clone(),
-                None=>self.shown_windows.push((head.name.clone(),drawn.clone())),
+            match self.shown_windows.iter_mut().find(|(n, _)| *n == head.name) {
+                Some((_, ids)) => *ids = drawn.clone(),
+                None => self.shown_windows.push((head.name.clone(), drawn.clone())),
             }
             if self.lock.splash.active {
-                let mut sp=output_elements(self.lock.splash.elements(&mut d.renderer,scale,(info.rect.w,info.rect.h),now),crate::monitors::Rect{x:0,y:0,..info.rect},scale);
+                let mut sp = output_elements(
+                    self.lock.splash.elements(
+                        &mut d.renderer,
+                        scale,
+                        (info.rect.w, info.rect.h),
+                        now,
+                    ),
+                    crate::monitors::Rect {
+                        x: 0,
+                        y: 0,
+                        ..info.rect
+                    },
+                    scale,
+                );
                 sp.extend(elements);
-                elements=sp;
+                elements = sp;
             }
             let clear_color = if self.lock.active || self.lock.splash.active {
                 Color32F::new(0.0, 0.0, 0.0, 1.0)
@@ -2238,7 +2837,11 @@ impl FeatherCompositor {
                 CLEAR_COLOR
             };
             let sec_gpu = (head.device != d.device)
-                .then(|| d.extra.iter_mut().find(|g| g.device == head.device && g.renderer.is_some()))
+                .then(|| {
+                    d.extra
+                        .iter_mut()
+                        .find(|g| g.device == head.device && g.renderer.is_some())
+                })
                 .flatten();
             let rendered = if let Some(sec) = sec_gpu {
                 match crate::drm_backend::render_secondary_head(
@@ -2262,18 +2865,25 @@ impl FeatherCompositor {
                     }
                 }
             } else {
-                let mut flags = FrameFlags::DEFAULT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY;
-                if head.vrr_enabled {
-                    flags |= FrameFlags::SKIP_CURSOR_ONLY_UPDATES;
+                let mut flags = FrameFlags::empty();
+                if head.rotation == crate::monitors::Rotation::Normal {
+                    flags = FrameFlags::DEFAULT | FrameFlags::ALLOW_PRIMARY_PLANE_SCANOUT_ANY;
+                    if head.vrr_enabled {
+                        flags |= FrameFlags::SKIP_CURSOR_ONLY_UPDATES;
+                    }
                 }
-                match head.output.render_frame(&mut d.renderer, &elements, clear_color, flags) {
+                match head
+                    .output
+                    .render_frame(&mut d.renderer, &elements, clear_color, flags)
+                {
                     Ok(r) if !r.is_empty => {
                         if r.needs_sync() {
                             if let PrimaryPlaneElement::Swapchain(e) = &r.primary_element {
                                 let _ = e.sync.wait();
                             }
                         }
-                        let scanned_out = matches!(r.primary_element, PrimaryPlaneElement::Element(_));
+                        let scanned_out =
+                            matches!(r.primary_element, PrimaryPlaneElement::Element(_));
                         Some((r.states, scanned_out))
                     }
                     // Nothing changed here: its clients get their callbacks from the idle timer
@@ -2289,7 +2899,8 @@ impl FeatherCompositor {
             };
             if let Some((states, scanned_out)) = rendered {
                 // Answered with the flip's own timestamp in `on_drm_vblank`
-                let feedback = take_presentation_feedback(&m.output, &self.windows, &drawn, &states);
+                let feedback =
+                    take_presentation_feedback(&m.output, &self.windows, &drawn, &states);
                 match head.output.queue_frame(Some(feedback)) {
                     Ok(()) => {
                         head.pending = true;
@@ -2305,8 +2916,14 @@ impl FeatherCompositor {
             }
         }
         // A failed lock frame must never leave the previous desktop on any connector.
-        if self.lock.active && d.heads.iter().any(|h|!h.pending&&!h.protected){
-            match d.clear_all(){Ok(())=>{submitted=false;self.lock.protected_frame=true;},Err(e)=>tracing::error!("Не удалось защитить все дисплеи: {e}")}
+        if self.lock.active && d.heads.iter().any(|h| !h.pending && !h.protected) {
+            match d.clear_all() {
+                Ok(()) => {
+                    submitted = false;
+                    self.lock.protected_frame = true;
+                }
+                Err(e) => tracing::error!("Не удалось защитить все дисплеи: {e}"),
+            }
         }
         if direct_scanouts > 0 {
             if let Some(stats) = self.frame_stats.as_mut() {
@@ -2314,9 +2931,16 @@ impl FeatherCompositor {
             }
         }
         // A head that is still before its deadline renders when the timer wakes the loop
-        let next=d.heads.iter().filter(|h|h.dirty&&!h.pending).filter_map(|h|h.render_at).min();
-        if let Some(at)=next {self.arm_render_deadline(at);}
-        submitted.then(||t.elapsed())
+        let next = d
+            .heads
+            .iter()
+            .filter(|h| h.dirty && !h.pending)
+            .filter_map(|h| h.render_at)
+            .min();
+        if let Some(at) = next {
+            self.arm_render_deadline(at);
+        }
+        submitted.then(|| t.elapsed())
     }
 
     /// Кадр монитора для демонстрации экрана: сцена во внеэкранную текстуру и асинхронное
@@ -2335,9 +2959,17 @@ impl FeatherCompositor {
             allocator::Fourcc,
             renderer::{damage::OutputDamageTracker, Bind, ExportMem, Offscreen},
         };
-        let info = self.monitors.iter().find(|m| m.info.name == monitor)?.info.clone();
+        let info = self
+            .monitors
+            .iter()
+            .find(|m| m.info.name == monitor)?
+            .info
+            .clone();
         let scale = self.scale_factor;
-        let size = ((info.rect.w as f64 * scale).round() as i32, (info.rect.h as f64 * scale).round() as i32);
+        let size = (
+            (info.rect.w as f64 * scale).round() as i32,
+            (info.rect.h as f64 * scale).round() as i32,
+        );
         let pointer = (self.pointer_location.x, self.pointer_location.y);
         let draw_cursor = cursor && !self.pointer_locked();
         let blank = self.power.blanked || self.lock.splash.is_opaque(Instant::now());
@@ -2363,20 +2995,48 @@ impl FeatherCompositor {
         let elements = if blank {
             Vec::new()
         } else if self.lock.active {
-            let wallpaper = self.shell.wallpaper_texture.as_ref().map(|t| (t, self.shell.wallpaper_texture_size));
+            let wallpaper = self
+                .shell
+                .wallpaper_texture
+                .as_ref()
+                .map(|t| (t, self.shell.wallpaper_texture_size));
             output_elements(
-                self.lock.monitor_elements(renderer, scale, &info, wallpaper),
-                crate::monitors::Rect { x: 0, y: 0, ..info.rect },
+                self.lock
+                    .monitor_elements(renderer, scale, &info, wallpaper),
+                crate::monitors::Rect {
+                    x: 0,
+                    y: 0,
+                    ..info.rect
+                },
                 scale,
             )
         } else {
             let head_name = info.name.as_str();
-            let mut e = if draw_cursor { cursor_elements(renderer, &mut self.cursor, pointer, scale) } else { Vec::new() };
+            let mut e = if draw_cursor {
+                cursor_elements(renderer, &mut self.cursor, pointer, scale)
+            } else {
+                Vec::new()
+            };
             if info.primary {
                 let screen = (self.shell.screen_w, self.shell.screen_h);
-                e.extend(self.auth.elements(renderer, scale, screen, (self.phys_w, self.phys_h)));
-                e.extend(self.banner.elements(renderer, scale, screen, self.glass.as_mut().map(|g| (g, head_name))));
-                e.extend(self.audio_hud.elements(renderer, scale, screen, self.glass.as_mut().map(|g| (g, head_name))));
+                e.extend(self.auth.elements(
+                    renderer,
+                    scale,
+                    screen,
+                    info.rotation.size((info.mode.width, info.mode.height)),
+                ));
+                e.extend(self.banner.elements(
+                    renderer,
+                    scale,
+                    screen,
+                    self.glass.as_mut().map(|g| (g, head_name)),
+                ));
+                e.extend(self.audio_hud.elements(
+                    renderer,
+                    scale,
+                    screen,
+                    self.glass.as_mut().map(|g| (g, head_name)),
+                ));
             }
             drag_overlay(&mut e, renderer, &self.shell, pointer, scale);
             e.extend(build_scene(
@@ -2396,17 +3056,24 @@ impl FeatherCompositor {
         };
         let fresh = target.as_ref().is_none_or(|(_, _, s)| *s != size);
         if fresh {
-            *target = renderer.create_buffer(Fourcc::Abgr8888, size.into()).ok().map(|t| {
-                (
-                    t,
-                    OutputDamageTracker::new(size, 1.0, smithay::utils::Transform::Normal),
-                    size,
-                )
-            });
+            *target = renderer
+                .create_buffer(Fourcc::Abgr8888, size.into())
+                .ok()
+                .map(|t| {
+                    (
+                        t,
+                        OutputDamageTracker::new(size, 1.0, smithay::utils::Transform::Normal),
+                        size,
+                    )
+                });
         }
         let (texture, tracker, _) = target.as_mut()?;
         let mut fb = renderer.bind(texture).ok()?;
-        let clear = if blank || self.lock.active { Color32F::new(0.0, 0.0, 0.0, 1.0) } else { CLEAR_COLOR };
+        let clear = if blank || self.lock.active {
+            Color32F::new(0.0, 0.0, 0.0, 1.0)
+        } else {
+            CLEAR_COLOR
+        };
         let age = if fresh { 0 } else { 1 };
         tracker
             .render_output(renderer, &mut fb, age, &elements, clear)
@@ -2423,14 +3090,15 @@ impl FeatherCompositor {
             return;
         }
         let seq = self.frame_seq;
-        let _ = self
-            .loop_handle
-            .insert_source(Timer::from_duration(HOST_FRAME_TIMEOUT), move |_, _, state| {
+        let _ = self.loop_handle.insert_source(
+            Timer::from_duration(HOST_FRAME_TIMEOUT),
+            move |_, _, state| {
                 if state.frame_pending && state.frame_seq == seq {
                     state.frame_pending = false;
                 }
                 TimeoutAction::Drop
-            });
+            },
+        );
     }
 
     /// The host compositor presented our last frame: the next one may be rendered
@@ -2449,11 +3117,13 @@ impl FeatherCompositor {
             return;
         }
         self.render_deadline_armed = Some(at);
-        let res = self.loop_handle.insert_source(Timer::from_deadline(at), |_, _, state| {
-            // The idle callback after this dispatch renders the due heads
-            state.render_deadline_armed = None;
-            TimeoutAction::Drop
-        });
+        let res = self
+            .loop_handle
+            .insert_source(Timer::from_deadline(at), |_, _, state| {
+                // The idle callback after this dispatch renders the due heads
+                state.render_deadline_armed = None;
+                TimeoutAction::Drop
+            });
         if res.is_err() {
             self.render_deadline_armed = None;
         }
@@ -2462,7 +3132,12 @@ impl FeatherCompositor {
     /// Frame callbacks of the windows shown on `heads` (all outputs with None)
     pub fn send_frame_callbacks_on(&mut self, heads: Option<&[String]>) {
         let time = self.start_time.elapsed().as_millis() as u32;
-        if self.lock.active {for (_,s) in &self.lock.extra_surfaces{send_frames_surface_tree(s.wl_surface(),time);}return;}
+        if self.lock.active {
+            for (_, s) in &self.lock.extra_surfaces {
+                send_frames_surface_tree(s.wl_surface(), time);
+            }
+            return;
+        }
         if let smithay::input::pointer::CursorImageStatus::Surface(ref s) = self.cursor.status {
             send_frames_surface_tree(s, time);
         }
@@ -2510,13 +3185,14 @@ impl FeatherCompositor {
             return;
         }
         self.hidden_frame_timer_armed = true;
-        let res = self
-            .loop_handle
-            .insert_source(Timer::from_duration(HIDDEN_FRAME_INTERVAL), |_, _, state| {
+        let res = self.loop_handle.insert_source(
+            Timer::from_duration(HIDDEN_FRAME_INTERVAL),
+            |_, _, state| {
                 state.hidden_frame_timer_armed = false;
                 state.send_hidden_frame_callbacks();
                 TimeoutAction::Drop
-            });
+            },
+        );
         if res.is_err() {
             self.hidden_frame_timer_armed = false;
             self.send_hidden_frame_callbacks();
@@ -2540,21 +3216,25 @@ impl FeatherCompositor {
         let pending = self.idle_frame_heads.take();
         self.idle_frame_heads = match (self.idle_frame_timer_armed, pending, heads) {
             (false, _, heads) => heads,
-            (true, Some(mut armed), Some(more)) => { armed.extend(more); Some(armed) }
+            (true, Some(mut armed), Some(more)) => {
+                armed.extend(more);
+                Some(armed)
+            }
             _ => None,
         };
         if self.idle_frame_timer_armed {
             return;
         }
         self.idle_frame_timer_armed = true;
-        let res = self
-            .loop_handle
-            .insert_source(Timer::from_duration(IDLE_FRAME_INTERVAL), |_, _, state| {
+        let res = self.loop_handle.insert_source(
+            Timer::from_duration(IDLE_FRAME_INTERVAL),
+            |_, _, state| {
                 state.idle_frame_timer_armed = false;
                 let heads = state.idle_frame_heads.take();
                 state.send_frame_callbacks_on(heads.as_deref());
                 TimeoutAction::Drop
-            });
+            },
+        );
         if res.is_err() {
             self.idle_frame_timer_armed = false;
             let heads = self.idle_frame_heads.take();
@@ -2570,10 +3250,7 @@ impl FeatherCompositor {
 
     /// True when the menu bar on the primary monitor is shown in the scene.
     pub(crate) fn topbar_interactive(&self) -> bool {
-        if self.shell.topbar_hidden
-            || self.shell.launchpad.is_some()
-            || self.shell.scratch_open
-        {
+        if self.shell.topbar_hidden || self.shell.launchpad.is_some() || self.shell.scratch_open {
             return false;
         }
         !top_window_on(&self.windows, self.primary_monitor_rect())
@@ -2589,8 +3266,7 @@ impl FeatherCompositor {
         if self.shell.launchpad.is_some() || self.mission_open() {
             return true;
         }
-        !top_window_on(&self.windows, self.primary_monitor_rect())
-            .is_some_and(|w| w.fullscreen)
+        !top_window_on(&self.windows, self.primary_monitor_rect()).is_some_and(|w| w.fullscreen)
     }
 
     /// True when the compositor's own shell UI (modals, menus, top bar, visible Dock) owns the
@@ -2608,7 +3284,9 @@ impl FeatherCompositor {
             || self.icon_drag.as_ref().is_some_and(|d| d.active)
             || self.shell.has_open_panel()
             || self.shell.toast_contains(px, py)
-            || self.drop_shelf.contains(px, py, (self.shell.screen_w, self.shell.screen_h))
+            || self
+                .drop_shelf
+                .contains(px, py, (self.shell.screen_w, self.shell.screen_h))
         {
             return true;
         }
@@ -2633,16 +3311,33 @@ impl FeatherCompositor {
             return None;
         }
         if self.lock.active {
-            let r=self.monitor_at(px,py);return self.lock_focus().and_then(|surface|smithay::desktop::utils::under_from_surface_tree(&surface,(px,py).into(),(r.x,r.y),WindowSurfaceType::ALL).map(|(s,p)|(s,p.to_f64())));
+            let r = self.monitor_at(px, py);
+            return self.lock_focus().and_then(|surface| {
+                smithay::desktop::utils::under_from_surface_tree(
+                    &surface,
+                    (px, py).into(),
+                    (r.x, r.y),
+                    WindowSurfaceType::ALL,
+                )
+                .map(|(s, p)| (s, p.to_f64()))
+            });
         }
-        if (self.shell.launchpad.is_some() && px>=0.0 && px<self.shell.screen_w as f64 && py>=0.0 && py<self.shell.screen_h as f64) || self.shell.switcher.as_ref().is_some_and(|s|s.visible) || self.shell.ring.is_some() || self.icon_drag.as_ref().is_some_and(|d| d.active) {
+        if (self.shell.launchpad.is_some()
+            && px >= 0.0
+            && px < self.shell.screen_w as f64
+            && py >= 0.0
+            && py < self.shell.screen_h as f64)
+            || self.shell.switcher.as_ref().is_some_and(|s| s.visible)
+            || self.shell.ring.is_some()
+            || self.icon_drag.as_ref().is_some_and(|d| d.active)
+        {
             // Launchpad covers all windows; while dragging an app nothing below gets the pointer
             return None;
         }
         use smithay::wayland::shell::wlr_layer::Layer;
         if !self.shell.layers.is_empty() {
-            let covered = top_window_on(&self.windows, self.monitor_at(px, py))
-                .is_some_and(|w| w.fullscreen);
+            let covered =
+                top_window_on(&self.windows, self.monitor_at(px, py)).is_some_and(|w| w.fullscreen);
             let front: &[Layer] = if covered {
                 &[Layer::Overlay]
             } else {
@@ -2685,7 +3380,9 @@ impl FeatherCompositor {
             }
             // A top window's outer resize band takes precedence over a client
             // underneath it. Otherwise clicking its edge focuses the lower window.
-            if win.resize_edges_at(px, py).is_some() { return None; }
+            if win.resize_edges_at(px, py).is_some() {
+                return None;
+            }
             if win.contains_point(px, py) || win.client_shadow {
                 if let Some((surf, sub_loc)) = smithay::desktop::utils::under_from_surface_tree(
                     surface,
@@ -2714,7 +3411,12 @@ mod tests {
 
     #[test]
     fn top_window_on_skips_pip_and_proton_auxiliary_helper() {
-        let view = crate::monitors::Rect { x: 0, y: 0, w: 1920, h: 1080 };
+        let view = crate::monitors::Rect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
         let mut game = ManagedWindow::new_builtin(1, BuiltinWindowKind::AboutFeather, 0, 0);
         game.app_id = "steam_app_default".into();
         game.title = "World of Warcraft".into();
@@ -2738,7 +3440,10 @@ mod tests {
         use smithay::utils::{Logical, Rectangle};
         // 1. Maximized window (no rounded corners) completely occludes an identical maximized window
         let max_opaque = clip_opaque_rounded_corners(
-            vec![Rectangle::<i32, Logical>::new((0, 24).into(), (1920, 982).into())],
+            vec![Rectangle::<i32, Logical>::new(
+                (0, 24).into(),
+                (1920, 982).into(),
+            )],
             0,
             24,
             1920,
@@ -2786,7 +3491,12 @@ mod tests {
     #[test]
     fn maximized_opaque_fill_and_viewport_clipping_cull_hidden_csd_windows() {
         use smithay::utils::{Logical, Rectangle};
-        let view = crate::monitors::Rect { x: 0, y: 0, w: 1920, h: 1080 };
+        let view = crate::monitors::Rect {
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+        };
         let work = Rectangle::<i32, Logical>::new((56, 24).into(), (1864, 1056).into());
 
         // 1. Maximized Chrome/Electron with 1px HiDPI rounding gap or tiny corner bevels fills frame

@@ -56,9 +56,8 @@ use crate::{
     shell::R,
     text::FontSystem,
     theme::{
-        appearance, draw_glass_panel, fill_circle, fill_rounded_rect, palette, rgba,
-        stroke_circle, stroke_line, stroke_rounded_rect, to_phys, ui_scale, Appearance,
-        TOP_BAR_HEIGHT,
+        appearance, draw_glass_panel, fill_circle, fill_rounded_rect, palette, rgba, stroke_circle,
+        stroke_line, stroke_rounded_rect, to_phys, ui_scale, Appearance, TOP_BAR_HEIGHT,
     },
     FeatherCompositor,
 };
@@ -114,9 +113,20 @@ pub enum HitTarget {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RegionDrag {
-    Move { offset_x: f64, offset_y: f64 },
-    Resize { left: bool, right: bool, top: bool, bottom: bool },
-    New { anchor_x: f64, anchor_y: f64 },
+    Move {
+        offset_x: f64,
+        offset_y: f64,
+    },
+    Resize {
+        left: bool,
+        right: bool,
+        top: bool,
+        bottom: bool,
+    },
+    New {
+        anchor_x: f64,
+        anchor_y: f64,
+    },
 }
 
 pub struct HudPanel {
@@ -139,7 +149,12 @@ pub struct HudPanel {
 }
 
 impl HudPanel {
-    fn new(screen_w: i32, screen_h: i32, initial_mode: CaptureMode, region: (f64, f64, f64, f64)) -> Self {
+    fn new(
+        screen_w: i32,
+        screen_h: i32,
+        initial_mode: CaptureMode,
+        region: (f64, f64, f64, f64),
+    ) -> Self {
         let bar_rect = Self::compute_bar_rect(screen_w, screen_h);
         let pw = to_phys(bar_rect.w.ceil() as i32 + 24).max(1);
         let ph = to_phys(bar_rect.h.ceil() as i32 + 24).max(1);
@@ -154,7 +169,14 @@ impl HudPanel {
                 // Resize handles
                 [255, 255, 255, 250]
             };
-            MemoryRenderBuffer::from_slice(&rgba, Fourcc::Abgr8888, (1, 1), 1, Transform::Normal, None)
+            MemoryRenderBuffer::from_slice(
+                &rgba,
+                Fourcc::Abgr8888,
+                (1, 1),
+                1,
+                Transform::Normal,
+                None,
+            )
         };
         Self {
             mode: initial_mode,
@@ -177,7 +199,9 @@ impl HudPanel {
         let h = 56.0;
         let x = ((screen_w as f32 - w) * 0.5).round();
         let dock_margin = (crate::theme::dock_icon() + 44.0).max(88.0);
-        let y = (screen_h as f32 - dock_margin - h - 14.0).max(TOP_BAR_HEIGHT as f32 + 24.0).round();
+        let y = (screen_h as f32 - dock_margin - h - 14.0)
+            .max(TOP_BAR_HEIGHT as f32 + 24.0)
+            .round();
         R::new(x, y, w, h)
     }
 
@@ -208,7 +232,10 @@ impl HudPanel {
         let start_w = (close_x - x - 8.0).clamp(84.0, 128.0);
         let start_x = close_x - start_w - 8.0;
         out.push((R::new(start_x, cy + 2.0, start_w, 34.0), HitTarget::Start));
-        out.push((R::new(close_x, b.y + (b.h - close_w) * 0.5, close_w, close_w), HitTarget::Close));
+        out.push((
+            R::new(close_x, b.y + (b.h - close_w) * 0.5, close_w, close_w),
+            HitTarget::Close,
+        ));
         out
     }
 
@@ -259,7 +286,12 @@ impl HudPanel {
             };
         }
         match self.region_hit(px, py) {
-            RegionDrag::Resize { left, right, top, bottom } => match (left, right, top, bottom) {
+            RegionDrag::Resize {
+                left,
+                right,
+                top,
+                bottom,
+            } => match (left, right, top, bottom) {
                 (true, _, true, _) => CursorIcon::NwResize,
                 (_, true, true, _) => CursorIcon::NeResize,
                 (true, _, _, true) => CursorIcon::SwResize,
@@ -282,12 +314,17 @@ impl HudPanel {
         let ph = ((h * scale).round() as i32).max(1) & !1;
         let _ = (x, y);
         let text = format!("{pw} × {ph}");
-        if self.size_label.as_ref().is_some_and(|(_, _, old)| *old == text) {
+        if self
+            .size_label
+            .as_ref()
+            .is_some_and(|(_, _, old)| *old == text)
+        {
             return;
         }
         let s = ui_scale();
         let (lw, lh) = (fonts.measure_text(&text, 12.0, true) + 16.0, 22.0);
-        let Some(mut pm) = tiny_skia::Pixmap::new((lw * s).ceil() as u32, (lh * s).ceil() as u32) else {
+        let Some(mut pm) = tiny_skia::Pixmap::new((lw * s).ceil() as u32, (lh * s).ceil() as u32)
+        else {
             return;
         };
         fill_rounded_rect(
@@ -348,11 +385,23 @@ pub struct CaptureStats {
 }
 
 /// Hands a finished readback to the worker without copying it
-fn send_readback(renderer: &mut GlesRenderer, rec: &mut ActiveRecording, mapping: GlesMapping, pts_ms: u64) {
-    let Ok((ptr, len)) = renderer.map_texture(&mapping).map(|b| (b.as_ptr(), b.len())) else {
+fn send_readback(
+    renderer: &mut GlesRenderer,
+    rec: &mut ActiveRecording,
+    mapping: GlesMapping,
+    pts_ms: u64,
+) {
+    let Ok((ptr, len)) = renderer
+        .map_texture(&mapping)
+        .map(|b| (b.as_ptr(), b.len()))
+    else {
         return;
     };
-    let data = FrameData::Mapped(MappedFrame { ptr, len, _mapping: mapping });
+    let data = FrameData::Mapped(MappedFrame {
+        ptr,
+        len,
+        _mapping: mapping,
+    });
     if rec.tx.try_send(WorkerMsg::Frame { data, pts_ms }).is_err() {
         if let Some(stats) = rec.stats.as_mut() {
             stats.dropped += 1;
@@ -408,11 +457,16 @@ impl ScreenRecorderState {
     }
 
     pub fn elapsed_secs(&self) -> Option<u64> {
-        self.recording.as_ref().map(|r| r.started_at.elapsed().as_secs())
+        self.recording
+            .as_ref()
+            .map(|r| r.started_at.elapsed().as_secs())
     }
 }
 
-pub fn channel_source() -> (channel::Sender<FinishedRecording>, channel::Channel<FinishedRecording>) {
+pub fn channel_source() -> (
+    channel::Sender<FinishedRecording>,
+    channel::Channel<FinishedRecording>,
+) {
     channel::channel()
 }
 
@@ -429,7 +483,11 @@ pub fn default_videos_dir() -> Option<PathBuf> {
         .ok()
         .and_then(|text| {
             text.lines().find_map(|line| {
-                let value = line.trim().strip_prefix("XDG_VIDEOS_DIR=")?.trim().trim_matches('"');
+                let value = line
+                    .trim()
+                    .strip_prefix("XDG_VIDEOS_DIR=")?
+                    .trim()
+                    .trim_matches('"');
                 Some(match value.strip_prefix("$HOME") {
                     Some(rest) => home.join(rest.trim_start_matches('/')),
                     None => PathBuf::from(value),
@@ -584,7 +642,12 @@ impl MjpegAviWriter {
         let mut jpeg = Vec::with_capacity(rgb.len() / 6);
         let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 85);
         encoder
-            .write_image(&rgb, self.width, self.height, image::ExtendedColorType::Rgb8)
+            .write_image(
+                &rgb,
+                self.width,
+                self.height,
+                image::ExtendedColorType::Rgb8,
+            )
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
         self.write_encoded_jpeg(&jpeg)?;
         self.last_jpeg = jpeg;
@@ -679,8 +742,13 @@ impl FrameData {
 
 pub enum WorkerMsg {
     /// `pts_ms` is when the frame was rendered, counted from the start of the recording
-    Frame { data: FrameData, pts_ms: u64 },
-    Stop { pts_ms: u64 },
+    Frame {
+        data: FrameData,
+        pts_ms: u64,
+    },
+    Stop {
+        pts_ms: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -770,7 +838,11 @@ fn encoder_caps() -> &'static EncoderCaps {
                     .is_ok_and(|s| s.success())
             })
         };
-        let caps = EncoderCaps { h264: works("h264_vaapi"), hevc: works("hevc_vaapi"), device };
+        let caps = EncoderCaps {
+            h264: works("h264_vaapi"),
+            hevc: works("hevc_vaapi"),
+            device,
+        };
         eprintln!(
             "[feather] запись экрана: аппаратное кодирование H.264 {}, HEVC {}",
             if caps.h264 { "есть" } else { "нет" },
@@ -820,13 +892,21 @@ fn spawn_ffmpeg(
         // radeonsi's real in-band ones differ, so players show a green picture (0.19.2)
         cmd.args(["-c:v", encoder.name(), "-rc_mode", "CQP", "-qp", "20"]);
     } else {
-        cmd.arg("-vf").arg(format!("{crop},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"));
+        cmd.arg("-vf").arg(format!(
+            "{crop},scale=out_color_matrix=bt709:out_range=tv,format=yuv420p"
+        ));
         cmd.args(["-c:v", "libx264", "-preset", "ultrafast", "-crf", "20"]);
     }
     // Keyframe every 2 s: quick seeking in editors
     cmd.arg("-g").arg((fps * 2).to_string()).args([
-        "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
-        "-color_range", "tv",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-color_range",
+        "tv",
     ]);
     if audio_offset.is_some() {
         cmd.args(["-c:a", "aac", "-b:a", "192k", "-shortest"]);
@@ -866,11 +946,16 @@ impl Output {
     /// Appends one frame; `repeat` means the same pixels as the previous one
     fn put(&mut self, bytes: &[u8], repeat: bool) {
         let failed = match &mut self.backend {
-            Backend::Ffmpeg { child, .. } => {
-                child.stdin.as_mut().is_none_or(|stdin| stdin.write_all(bytes).is_err())
-            }
+            Backend::Ffmpeg { child, .. } => child
+                .stdin
+                .as_mut()
+                .is_none_or(|stdin| stdin.write_all(bytes).is_err()),
             Backend::PureRust(w) => {
-                let _ = if repeat { w.repeat_last_frame() } else { w.write_rgba_frame(bytes) };
+                let _ = if repeat {
+                    w.repeat_last_frame()
+                } else {
+                    w.write_rgba_frame(bytes)
+                };
                 false
             }
             Backend::None => false,
@@ -941,8 +1026,9 @@ pub fn run_recorder_worker(
             if chosen != VideoEncoder::X264 {
                 attempts.push((VideoEncoder::X264, None));
             }
-            if let Some((child, enc)) =
-                attempts.into_iter().find_map(|(enc, a)| spawn(enc, a).map(|c| (c, enc)))
+            if let Some((child, enc)) = attempts
+                .into_iter()
+                .find_map(|(enc, a)| spawn(enc, a).map(|c| (c, enc)))
             {
                 encoder = Some(enc);
                 backend = Backend::Ffmpeg { child, path };
@@ -956,7 +1042,13 @@ pub fn run_recorder_worker(
             }
         }
     }
-    let mut out = Output { backend, width, height, fps, custom_dir };
+    let mut out = Output {
+        backend,
+        width,
+        height,
+        fps,
+        custom_dir,
+    };
 
     let expected_bytes = (width as usize) * (height as usize) * 4;
     let slot = |pts_ms: u64| pts_ms * u64::from(fps) / 1000;
@@ -1010,15 +1102,33 @@ pub fn run_recorder_worker(
             let status = child.wait().ok();
             let valid = status.is_some_and(|s| s.success())
                 && std::fs::metadata(&path).is_ok_and(|m| m.len() > 0);
-            FinishedRecording { saved: valid.then_some(path), frames: written, duration_secs, used_ffmpeg: true }
+            FinishedRecording {
+                saved: valid.then_some(path),
+                frames: written,
+                duration_secs,
+                used_ffmpeg: true,
+            }
         }
         Backend::PureRust(writer) => match writer.finish() {
-            Ok((path, frames)) if frames > 0 => {
-                FinishedRecording { saved: Some(path), frames, duration_secs, used_ffmpeg: false }
-            }
-            _ => FinishedRecording { saved: None, frames: 0, duration_secs, used_ffmpeg: false },
+            Ok((path, frames)) if frames > 0 => FinishedRecording {
+                saved: Some(path),
+                frames,
+                duration_secs,
+                used_ffmpeg: false,
+            },
+            _ => FinishedRecording {
+                saved: None,
+                frames: 0,
+                duration_secs,
+                used_ffmpeg: false,
+            },
         },
-        Backend::None => FinishedRecording { saved: None, frames: 0, duration_secs, used_ffmpeg: false },
+        Backend::None => FinishedRecording {
+            saved: None,
+            frames: 0,
+            duration_secs,
+            used_ffmpeg: false,
+        },
     };
     #[cfg(target_os = "linux")]
     unsafe {
@@ -1029,8 +1139,19 @@ pub fn run_recorder_worker(
 
 // ───────────────────────── HUD Rendering & Compositor Integration ─────────────────────────
 
-fn draw_mode_icon(pm: &mut PixmapMut, mode: CaptureMode, cx: f32, cy: f32, col: Color, active: bool) {
-    let record_red = if active { Color::WHITE } else { rgba(255, 69, 58, 255) };
+fn draw_mode_icon(
+    pm: &mut PixmapMut,
+    mode: CaptureMode,
+    cx: f32,
+    cy: f32,
+    col: Color,
+    active: bool,
+) {
+    let record_red = if active {
+        Color::WHITE
+    } else {
+        rgba(255, 69, 58, 255)
+    };
     match mode {
         CaptureMode::PhotoScreen => {
             stroke_rounded_rect(pm, cx - 10.0, cy - 7.0, 20.0, 14.0, 2.5, 1.5, col);
@@ -1100,13 +1221,15 @@ impl FeatherCompositor {
             let rw = (sw as f64 * 0.56).round().max(240.0);
             let rh = (sh as f64 * 0.56).round().max(180.0);
             let rx = ((sw as f64 - rw) * 0.5).round();
-            let ry = ((sh as f64 - rh) * 0.45).round().max(TOP_BAR_HEIGHT as f64 + 12.0);
+            let ry = ((sh as f64 - rh) * 0.45)
+                .round()
+                .max(TOP_BAR_HEIGHT as f64 + 12.0);
             (rx, ry, rw, rh)
         });
         let mut panel = HudPanel::new(sw, sh, self.screencast.last_mode, default_region);
         panel.update_size_label(&mut self.fonts, self.scale_factor);
         let icon = panel.cursor_for(self.pointer_location.x, self.pointer_location.y);
-        self. screencast.panel = Some(panel);
+        self.screencast.panel = Some(panel);
         self.compositor_cursor = Some(icon);
         self.apply_cursor(CursorImageStatus::Named(icon));
         self.needs_redraw = true;
@@ -1137,7 +1260,8 @@ impl FeatherCompositor {
         let pw = to_phys(bar.w.ceil() as i32 + 24).max(1);
         let ph = to_phys(bar.h.ceil() as i32 + 24).max(1);
         if panel.buffer_size != (pw, ph) {
-            panel.buffer = MemoryRenderBuffer::new(Fourcc::Abgr8888, (pw, ph), 1, Transform::Normal, None);
+            panel.buffer =
+                MemoryRenderBuffer::new(Fourcc::Abgr8888, (pw, ph), 1, Transform::Normal, None);
             panel.buffer_size = (pw, ph);
         }
         let ox = bar.x - pad;
@@ -1165,9 +1289,25 @@ impl FeatherCompositor {
                 // Dividers
                 let div_col = p.separator;
                 let div_x1 = pad + 12.0 + 3.0 * 42.0 + 4.0;
-                stroke_line(&mut pm, div_x1, pad + 11.0, div_x1, pad + bar.h - 11.0, 1.0, div_col);
+                stroke_line(
+                    &mut pm,
+                    div_x1,
+                    pad + 11.0,
+                    div_x1,
+                    pad + bar.h - 11.0,
+                    1.0,
+                    div_col,
+                );
                 let div_x2 = div_x1 + 12.0 + 2.0 * 42.0 + 4.0;
-                stroke_line(&mut pm, div_x2, pad + 11.0, div_x2, pad + bar.h - 11.0, 1.0, div_col);
+                stroke_line(
+                    &mut pm,
+                    div_x2,
+                    pad + 11.0,
+                    div_x2,
+                    pad + bar.h - 11.0,
+                    1.0,
+                    div_col,
+                );
 
                 for (r, target) in &layout {
                     let rx = r.x - ox;
@@ -1186,18 +1326,33 @@ impl FeatherCompositor {
                                     r.w,
                                     r.h,
                                     10.0,
-                                    if dark { rgba(255, 255, 255, 28) } else { rgba(0, 0, 0, 18) },
+                                    if dark {
+                                        rgba(255, 255, 255, 28)
+                                    } else {
+                                        rgba(0, 0, 0, 18)
+                                    },
                                 );
                             }
                             let icon_col = if active { p.on_accent } else { p.text };
-                            draw_mode_icon(&mut pm, m, rx + r.w * 0.5, ry + r.h * 0.5, icon_col, active);
+                            draw_mode_icon(
+                                &mut pm,
+                                m,
+                                rx + r.w * 0.5,
+                                ry + r.h * 0.5,
+                                icon_col,
+                                active,
+                            );
                         }
                         HitTarget::Timer => {
                             let active = timer_secs > 0;
                             let fill = if active {
                                 p.accent
                             } else if is_hover {
-                                if dark { rgba(255, 255, 255, 32) } else { rgba(0, 0, 0, 20) }
+                                if dark {
+                                    rgba(255, 255, 255, 32)
+                                } else {
+                                    rgba(0, 0, 0, 20)
+                                }
                             } else {
                                 p.control_fill
                             };
@@ -1208,53 +1363,101 @@ impl FeatherCompositor {
                             } else {
                                 format!("{timer_secs} {}", feather_ui::i18n::tr("с"))
                             };
-                            fonts.draw_text_centered(&mut pm, &text, rx + r.w * 0.5, ry + 8.0, 12.0, col, active);
+                            fonts.draw_text_centered(
+                                &mut pm,
+                                &text,
+                                rx + r.w * 0.5,
+                                ry + 8.0,
+                                12.0,
+                                col,
+                                active,
+                            );
                         }
                         HitTarget::Mic => {
                             let active = record_audio;
                             let fill = if active {
                                 p.accent
                             } else if is_hover {
-                                if dark { rgba(255, 255, 255, 32) } else { rgba(0, 0, 0, 20) }
+                                if dark {
+                                    rgba(255, 255, 255, 32)
+                                } else {
+                                    rgba(0, 0, 0, 20)
+                                }
                             } else {
                                 p.control_fill
                             };
                             fill_rounded_rect(&mut pm, rx, ry, r.w, r.h, 9.0, fill);
                             let col = if active { p.on_accent } else { p.text };
                             let label = feather_ui::i18n::tr("Микрофон");
-                            fonts.draw_text_centered(&mut pm, &label, rx + r.w * 0.5, ry + 8.0, 12.0, col, active);
+                            fonts.draw_text_centered(
+                                &mut pm,
+                                &label,
+                                rx + r.w * 0.5,
+                                ry + 8.0,
+                                12.0,
+                                col,
+                                active,
+                            );
                         }
                         HitTarget::Cursor => {
                             let active = show_cursor;
                             let fill = if active {
                                 p.accent
                             } else if is_hover {
-                                if dark { rgba(255, 255, 255, 32) } else { rgba(0, 0, 0, 20) }
+                                if dark {
+                                    rgba(255, 255, 255, 32)
+                                } else {
+                                    rgba(0, 0, 0, 20)
+                                }
                             } else {
                                 p.control_fill
                             };
                             fill_rounded_rect(&mut pm, rx, ry, r.w, r.h, 9.0, fill);
                             let col = if active { p.on_accent } else { p.text };
                             let label = feather_ui::i18n::tr("Курсор");
-                            fonts.draw_text_centered(&mut pm, &label, rx + r.w * 0.5, ry + 8.0, 12.0, col, active);
+                            fonts.draw_text_centered(
+                                &mut pm,
+                                &label,
+                                rx + r.w * 0.5,
+                                ry + 8.0,
+                                12.0,
+                                col,
+                                active,
+                            );
                         }
                         HitTarget::Fps => {
                             let active = fps == 60;
                             let fill = if active {
                                 p.accent
                             } else if is_hover {
-                                if dark { rgba(255, 255, 255, 32) } else { rgba(0, 0, 0, 20) }
+                                if dark {
+                                    rgba(255, 255, 255, 32)
+                                } else {
+                                    rgba(0, 0, 0, 20)
+                                }
                             } else {
                                 p.control_fill
                             };
                             fill_rounded_rect(&mut pm, rx, ry, r.w, r.h, 9.0, fill);
                             let col = if active { p.on_accent } else { p.text };
                             let text = format!("{fps} FPS");
-                            fonts.draw_text_centered(&mut pm, &text, rx + r.w * 0.5, ry + 8.0, 12.0, col, true);
+                            fonts.draw_text_centered(
+                                &mut pm,
+                                &text,
+                                rx + r.w * 0.5,
+                                ry + 8.0,
+                                12.0,
+                                col,
+                                true,
+                            );
                         }
                         HitTarget::Start => {
                             let rec_col = if mode.is_video() {
-                                if is_hover { rgba(255, 85, 74, 255) } else { rgba(255, 59, 48, 255) }
+                                if is_hover {
+                                    rgba(255, 85, 74, 255)
+                                } else {
+                                    rgba(255, 59, 48, 255)
+                                }
                             } else if is_hover {
                                 p.accent
                             } else {
@@ -1280,12 +1483,24 @@ impl FeatherCompositor {
                         }
                         HitTarget::Close => {
                             let fill = if is_hover {
-                                if dark { rgba(255, 255, 255, 42) } else { rgba(0, 0, 0, 26) }
+                                if dark {
+                                    rgba(255, 255, 255, 42)
+                                } else {
+                                    rgba(0, 0, 0, 26)
+                                }
                             } else {
                                 p.control_fill
                             };
                             fill_circle(&mut pm, rx + r.w * 0.5, ry + r.h * 0.5, r.w * 0.5, fill);
-                            fonts.draw_text_centered(&mut pm, "×", rx + r.w * 0.5, ry + 4.0, 15.0, p.text, true);
+                            fonts.draw_text_centered(
+                                &mut pm,
+                                "×",
+                                rx + r.w * 0.5,
+                                ry + 4.0,
+                                15.0,
+                                p.text,
+                                true,
+                            );
                         }
                     }
                 }
@@ -1309,7 +1524,12 @@ impl FeatherCompositor {
                     let ny = (py - offset_y).clamp(0.0, (sh - h).max(0.0)).round();
                     panel.region = (nx, ny, w, h);
                 }
-                RegionDrag::Resize { left, right, top, bottom } => {
+                RegionDrag::Resize {
+                    left,
+                    right,
+                    top,
+                    bottom,
+                } => {
                     let (mut x0, mut y0, w, h) = panel.region;
                     let (mut x1, mut y1) = (x0 + w, y0 + h);
                     if left {
@@ -1327,10 +1547,22 @@ impl FeatherCompositor {
                     panel.region = (x0, y0, x1 - x0, y1 - y0);
                 }
                 RegionDrag::New { anchor_x, anchor_y } => {
-                    let x0 = anchor_x.min(px).clamp(0.0, (sw - min_size).max(0.0)).round();
-                    let y0 = anchor_y.min(py).clamp(0.0, (sh - min_size).max(0.0)).round();
-                    let x1 = anchor_x.max(px).clamp(x0 + min_size, sw.max(x0 + min_size)).round();
-                    let y1 = anchor_y.max(py).clamp(y0 + min_size, sh.max(y0 + min_size)).round();
+                    let x0 = anchor_x
+                        .min(px)
+                        .clamp(0.0, (sw - min_size).max(0.0))
+                        .round();
+                    let y0 = anchor_y
+                        .min(py)
+                        .clamp(0.0, (sh - min_size).max(0.0))
+                        .round();
+                    let x1 = anchor_x
+                        .max(px)
+                        .clamp(x0 + min_size, sw.max(x0 + min_size))
+                        .round();
+                    let y1 = anchor_y
+                        .max(py)
+                        .clamp(y0 + min_size, sh.max(y0 + min_size))
+                        .round();
                     panel.region = (x0, y0, x1 - x0, y1 - y0);
                 }
             }
@@ -1479,7 +1711,8 @@ impl FeatherCompositor {
         if self.lock.active || self.screencast.is_recording() {
             return;
         }
-        let (sw, sh, s) = (self.phys_w, self.phys_h, self.scale_factor);
+        let (sw, sh) = self.oriented_primary_size();
+        let s = self.scale_factor;
         let region = match logical_area {
             None => {
                 let w = (sw & !1).max(16);
@@ -1509,11 +1742,22 @@ impl FeatherCompositor {
         let spawned = std::thread::Builder::new()
             .name("feather-recorder".into())
             .spawn(move || {
-                run_recorder_worker(rx, done_tx, out_w, out_h, fps, record_audio, custom_dir, started_at);
+                run_recorder_worker(
+                    rx,
+                    done_tx,
+                    out_w,
+                    out_h,
+                    fps,
+                    record_audio,
+                    custom_dir,
+                    started_at,
+                );
             });
         if spawned.is_err() {
-            self.shell
-                .notify("Запись экрана", "Не удалось запустить поток кодирования видео");
+            self.shell.notify(
+                "Запись экрана",
+                "Не удалось запустить поток кодирования видео",
+            );
             return;
         }
 
@@ -1521,8 +1765,21 @@ impl FeatherCompositor {
         let ring_px = (36.0 * s).round().max(16.0) as u32;
         let mut ring_pm = tiny_skia::Pixmap::new(ring_px, ring_px).unwrap();
         let r_logical = 18.0;
-        fill_circle(&mut ring_pm.as_mut(), r_logical, r_logical, 13.0, rgba(255, 255, 255, 55));
-        stroke_circle(&mut ring_pm.as_mut(), r_logical, r_logical, 13.0, 2.0, rgba(255, 69, 58, 220));
+        fill_circle(
+            &mut ring_pm.as_mut(),
+            r_logical,
+            r_logical,
+            13.0,
+            rgba(255, 255, 255, 55),
+        );
+        stroke_circle(
+            &mut ring_pm.as_mut(),
+            r_logical,
+            r_logical,
+            13.0,
+            2.0,
+            rgba(255, 69, 58, 220),
+        );
         let click_ring_buffer = MemoryRenderBuffer::from_slice(
             ring_pm.data(),
             Fourcc::Abgr8888,
@@ -1575,13 +1832,18 @@ impl FeatherCompositor {
     }
 
     pub fn capture_recording_frame(&mut self) {
+        let (sw, sh) = self.oriented_primary_size();
         let Some(rec) = self.screencast.recording.as_mut() else {
             return;
         };
         let t0 = rec.stats.is_some().then(Instant::now);
         let elapsed_ms = rec.started_at.elapsed().as_millis() as u64;
-        let (sw, sh, s) = (self.phys_w, self.phys_h, self.scale_factor);
+        let s = self.scale_factor;
         let region = rec.region;
+        if region.loc.x + region.size.w > sw || region.loc.y + region.size.h > sh {
+            self.stop_screen_recording();
+            return;
+        }
         let show_cursor = rec.show_cursor;
         let pointer = (self.pointer_location.x, self.pointer_location.y);
         let button_down = !self.pressed_buttons.is_empty();
@@ -1667,7 +1929,9 @@ impl FeatherCompositor {
                 .map(|tex| (tex, (sw, sh)));
             rec.damage = OutputDamageTracker::new((sw, sh), 1.0, Transform::Normal);
         }
-        let ActiveRecording { offscreen, damage, .. } = rec;
+        let ActiveRecording {
+            offscreen, damage, ..
+        } = rec;
         // 2. Redraw only what changed into the kept texture (age 1: it holds the previous
         // frame). A still recorded area costs neither a readback nor a frame for the worker,
         // which repeats the last picture by the clock.
@@ -1747,7 +2011,10 @@ impl FeatherCompositor {
         let uri = format!("file://{}\r\n", path.display());
         self.set_clipboard(vec![
             ("text/uri-list".into(), uri.into_bytes()),
-            ("text/plain;charset=utf-8".into(), path.display().to_string().into_bytes()),
+            (
+                "text/plain;charset=utf-8".into(),
+                path.display().to_string().into_bytes(),
+            ),
         ]);
         let file_name = path
             .file_name()
@@ -1919,7 +2186,8 @@ mod tests {
 
     #[test]
     fn pure_rust_mjpeg_avi_writer_produces_valid_riff_avi_container() {
-        let dir = std::env::temp_dir().join(format!("feather-screencast-avi-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("feather-screencast-avi-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("test.avi");
@@ -1960,7 +2228,8 @@ mod tests {
             .args(["-f", "rawvideo", "-"])
             .output()
             .ok()?;
-        (out.status.success() && out.stdout.len() >= 3).then(|| [out.stdout[0], out.stdout[1], out.stdout[2]])
+        (out.status.success() && out.stdout.len() >= 3)
+            .then(|| [out.stdout[0], out.stdout[1], out.stdout[2]])
     }
 
     #[test]
@@ -1971,7 +2240,8 @@ mod tests {
             return;
         }
         let caps = encoder_caps();
-        let dir = std::env::temp_dir().join(format!("feather-screencast-enc-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("feather-screencast-enc-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (w, h) = (640u32, 360u32);
@@ -1989,7 +2259,8 @@ mod tests {
                 continue;
             }
             let path = dir.join(format!("{}.mp4", encoder.name()));
-            let mut child = spawn_ffmpeg(&path, w, h, 30, encoder, caps.device.as_deref(), None).unwrap();
+            let mut child =
+                spawn_ffmpeg(&path, w, h, 30, encoder, caps.device.as_deref(), None).unwrap();
             {
                 let stdin = child.stdin.as_mut().unwrap();
                 for _ in 0..30 {
@@ -2013,7 +2284,8 @@ mod tests {
     #[test]
     fn recorder_worker_keeps_the_clock_on_the_hardware_path() {
         // 640×360 goes to VAAPI when the machine has it, to x264 otherwise
-        let dir = std::env::temp_dir().join(format!("feather-screencast-hw-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("feather-screencast-hw-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (done_tx, _done_rx) = channel_source();
@@ -2025,18 +2297,26 @@ mod tests {
         });
         // Frames only on change: slots 0, 1 and 15, then still until 2 s
         for pts_ms in [0, 34, 500] {
-            tx.send(WorkerMsg::Frame { data: FrameData::Owned(vec![pts_ms as u8; 640 * 360 * 4]), pts_ms })
-                .unwrap();
+            tx.send(WorkerMsg::Frame {
+                data: FrameData::Owned(vec![pts_ms as u8; 640 * 360 * 4]),
+                pts_ms,
+            })
+            .unwrap();
         }
         tx.send(WorkerMsg::Stop { pts_ms: 2000 }).unwrap();
         handle.join().unwrap();
-        assert_eq!(done_rx_frames(&dir), 60, "2 s at 30 FPS must give 60 frames");
+        assert_eq!(
+            done_rx_frames(&dir),
+            60,
+            "2 s at 30 FPS must give 60 frames"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn recorder_worker_writes_mp4_via_ffmpeg_and_falls_back_cleanly() {
-        let dir = std::env::temp_dir().join(format!("feather-screencast-worker-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("feather-screencast-worker-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -2078,17 +2358,32 @@ mod tests {
 
     /// Counts video frames with ffprobe (when the file is an mp4)
     fn done_rx_frames(dir: &Path) -> u64 {
-        let file = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).next().unwrap();
+        let file = std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .next()
+            .unwrap();
         if file.extension().and_then(|e| e.to_str()) != Some("mp4") {
             return 30;
         }
         let out = Command::new("ffprobe")
-            .args(["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries"])
+            .args([
+                "-v",
+                "error",
+                "-count_frames",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+            ])
             .args(["stream=nb_read_frames", "-of", "csv=p=0"])
             .arg(&file)
             .output();
         match out {
-            Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).trim().parse().unwrap_or(0),
+            Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .parse()
+                .unwrap_or(0),
             _ => 30,
         }
     }
@@ -2109,26 +2404,61 @@ mod tests {
 
     #[test]
     fn encoder_choice_follows_pixel_rate() {
-        assert_eq!(choose_encoder(true, true, 1920, 1080, 30), VideoEncoder::H264Vaapi);
-        assert_eq!(choose_encoder(true, true, 2560, 1440, 30), VideoEncoder::H264Vaapi);
-        assert_eq!(choose_encoder(true, true, 1920, 1080, 60), VideoEncoder::HevcVaapi);
-        assert_eq!(choose_encoder(true, true, 3840, 2160, 30), VideoEncoder::HevcVaapi);
-        assert_eq!(choose_encoder(true, false, 3840, 2160, 30), VideoEncoder::X264);
-        assert_eq!(choose_encoder(false, true, 1280, 720, 30), VideoEncoder::HevcVaapi);
-        assert_eq!(choose_encoder(false, false, 1280, 720, 30), VideoEncoder::X264);
+        assert_eq!(
+            choose_encoder(true, true, 1920, 1080, 30),
+            VideoEncoder::H264Vaapi
+        );
+        assert_eq!(
+            choose_encoder(true, true, 2560, 1440, 30),
+            VideoEncoder::H264Vaapi
+        );
+        assert_eq!(
+            choose_encoder(true, true, 1920, 1080, 60),
+            VideoEncoder::HevcVaapi
+        );
+        assert_eq!(
+            choose_encoder(true, true, 3840, 2160, 30),
+            VideoEncoder::HevcVaapi
+        );
+        assert_eq!(
+            choose_encoder(true, false, 3840, 2160, 30),
+            VideoEncoder::X264
+        );
+        assert_eq!(
+            choose_encoder(false, true, 1280, 720, 30),
+            VideoEncoder::HevcVaapi
+        );
+        assert_eq!(
+            choose_encoder(false, false, 1280, 720, 30),
+            VideoEncoder::X264
+        );
         // Outside the hardware size limits
         assert_eq!(choose_encoder(true, true, 128, 96, 30), VideoEncoder::X264);
-        assert_eq!(choose_encoder(true, true, 5120, 1440, 30), VideoEncoder::X264);
+        assert_eq!(
+            choose_encoder(true, true, 5120, 1440, 30),
+            VideoEncoder::X264
+        );
     }
 
     #[test]
     fn hud_layout_and_region_handles_cover_all_modes_and_edges() {
-        let panel = HudPanel::new(1440, 900, CaptureMode::VideoArea, (200.0, 150.0, 400.0, 300.0));
+        let panel = HudPanel::new(
+            1440,
+            900,
+            CaptureMode::VideoArea,
+            (200.0, 150.0, 400.0, 300.0),
+        );
         let hits = panel.layout();
         assert_eq!(hits.len(), 11);
         for mode in CaptureMode::ALL {
-            let (r, _) = hits.iter().find(|(_, t)| *t == HitTarget::Mode(mode)).unwrap();
-            assert_eq!(panel.hit_at(r.x + r.w * 0.5, r.y + r.h * 0.5), Some(HitTarget::Mode(mode)));
+            let (r, _) = hits
+                .iter()
+                .find(|(_, t)| *t == HitTarget::Mode(mode))
+                .unwrap();
+            assert_eq!(
+                panel.hit_at(r.x + r.w * 0.5, r.y + r.h * 0.5),
+                Some(HitTarget::Mode(mode))
+            );
         }
         // Top-left corner handle resize
         assert_eq!(
@@ -2141,8 +2471,14 @@ mod tests {
             }
         );
         // Interior move
-        assert!(matches!(panel.region_hit(350.0, 280.0), RegionDrag::Move { .. }));
+        assert!(matches!(
+            panel.region_hit(350.0, 280.0),
+            RegionDrag::Move { .. }
+        ));
         // Exterior new selection
-        assert!(matches!(panel.region_hit(50.0, 50.0), RegionDrag::New { .. }));
+        assert!(matches!(
+            panel.region_hit(50.0, 50.0),
+            RegionDrag::New { .. }
+        ));
     }
 }

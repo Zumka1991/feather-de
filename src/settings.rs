@@ -162,7 +162,13 @@ pub enum Caps {
     Off,
 }
 impl Caps {
-    pub const ALL: [Self; 5] = [Self::Normal, Self::Ctrl, Self::Escape, Self::Layout, Self::Off];
+    pub const ALL: [Self; 5] = [
+        Self::Normal,
+        Self::Ctrl,
+        Self::Escape,
+        Self::Layout,
+        Self::Off,
+    ];
     pub fn option(self) -> Option<&'static str> {
         match self {
             Self::Normal => None,
@@ -259,7 +265,11 @@ impl Keyboard {
     }
     /// The one way the input source is switched now
     pub fn switch(&self) -> Switch {
-        if self.caps == Caps::Layout { Switch::CapsLock } else { Switch::Chord(self.shortcut) }
+        if self.caps == Caps::Layout {
+            Switch::CapsLock
+        } else {
+            Switch::Chord(self.shortcut)
+        }
     }
     /// Picking a chord takes language switching away from Caps Lock; the remembered chord
     /// comes back if Caps Lock is later given another job.
@@ -278,9 +288,18 @@ impl Keyboard {
     /// With Caps Lock switching languages the chord is left out, so Alt+Shift and the like
     /// stay free for programs, as the single selected option promises.
     pub fn options(&self) -> String {
-        let typo = self.typography.then_some(["misc:typo", "lv3:ralt_switch"]).into_iter().flatten();
+        let typo = self
+            .typography
+            .then_some(["misc:typo", "lv3:ralt_switch"])
+            .into_iter()
+            .flatten();
         let chord = (self.caps != Caps::Layout).then_some(self.shortcut.option());
-        chord.into_iter().chain(self.caps.option()).chain(typo).collect::<Vec<_>>().join(",")
+        chord
+            .into_iter()
+            .chain(self.caps.option())
+            .chain(typo)
+            .collect::<Vec<_>>()
+            .join(",")
     }
     pub fn sources(&self) -> Vec<InputSource> {
         self.layouts.iter().filter_map(|s| source(s)).collect()
@@ -345,7 +364,11 @@ impl Default for Pointer {
 pub const CURSOR_SIZES: [u32; 4] = [24, 32, 48, 64];
 /// A theme name is one directory name under an icons directory.
 pub fn valid_theme(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 128 && name != "." && name != ".." && !name.contains(['/', '\0', '\n'])
+    !name.is_empty()
+        && name.len() <= 128
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\0', '\n'])
 }
 
 #[derive(Clone, Debug)]
@@ -413,6 +436,7 @@ pub struct Settings {
     pub keybindings: crate::shortcuts::Bindings,
     pub display: Option<Display>,
     pub monitor_layout: Vec<crate::monitors::Placement>,
+    pub output_preferences: crate::monitors::Preferences,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -474,6 +498,7 @@ impl Default for Settings {
             keybindings: Default::default(),
             display: None,
             monitor_layout: Vec::new(),
+            output_preferences: Default::default(),
         }
     }
 }
@@ -499,9 +524,15 @@ impl Settings {
             let v = v.trim();
             match k.trim() {
                 "idle_lock_minutes" | "idle_blank_minutes" | "idle_suspend_minutes" => {
-                    if let Ok(minutes)=v.parse::<u32>() {if minutes<=1440 {
-                        match k.trim() {"idle_lock_minutes"=>s.power.lock=minutes,"idle_blank_minutes"=>s.power.blank=minutes,_=>s.power.suspend=minutes}
-                    }}
+                    if let Ok(minutes) = v.parse::<u32>() {
+                        if minutes <= 1440 {
+                            match k.trim() {
+                                "idle_lock_minutes" => s.power.lock = minutes,
+                                "idle_blank_minutes" => s.power.blank = minutes,
+                                _ => s.power.suspend = minutes,
+                            }
+                        }
+                    }
                 }
 
                 "appearance" => match v {
@@ -586,7 +617,10 @@ impl Settings {
                 "screen_capture_app" => {
                     if let Some(app) = crate::file_portal::parse_screen_capture_line(v) {
                         if s.screen_capture_apps.len() < crate::file_portal::MAX_CAPTURE_APPS
-                            && !s.screen_capture_apps.iter().any(|a| crate::file_portal::same_app_id(&a.id, &app.id))
+                            && !s
+                                .screen_capture_apps
+                                .iter()
+                                .any(|a| crate::file_portal::same_app_id(&a.id, &app.id))
                         {
                             s.screen_capture_apps.push(app);
                         }
@@ -666,7 +700,8 @@ impl Settings {
                 "default_file_manager" => s.default_file_manager = Some(v.to_string()),
                 "drop_shelf_pos" => {
                     if let Some((xs, ys)) = v.split_once(',') {
-                        if let (Ok(x), Ok(y)) = (xs.trim().parse::<f32>(), ys.trim().parse::<f32>()) {
+                        if let (Ok(x), Ok(y)) = (xs.trim().parse::<f32>(), ys.trim().parse::<f32>())
+                        {
                             if x.is_finite() && y.is_finite() {
                                 s.drop_shelf_pos = Some((x, y));
                             }
@@ -685,7 +720,11 @@ impl Settings {
                         s.dock_zoom = v;
                     }
                 }
-                "xwayland_hidpi" => { if let Ok(v) = v.parse() { s.xwayland_hidpi = v; } }
+                "xwayland_hidpi" => {
+                    if let Ok(v) = v.parse() {
+                        s.xwayland_hidpi = v;
+                    }
+                }
                 "dock_locked" => {
                     if let Ok(v) = v.parse() {
                         s.dock_locked = v;
@@ -693,15 +732,28 @@ impl Settings {
                 }
                 "notify_app" => {
                     let mut f = v.splitn(3, '|');
-                    if let (Some(key), Some(label), Some(Some(delivery))) = (f.next(), f.next(), f.next().map(crate::notifications::Delivery::parse)) {
+                    if let (Some(key), Some(label), Some(Some(delivery))) = (
+                        f.next(),
+                        f.next(),
+                        f.next().map(crate::notifications::Delivery::parse),
+                    ) {
                         let key = crate::notifications::clean_field(key);
-                        if !key.is_empty() && s.notify_apps.len() < crate::notifications::MAX_APPS && !s.notify_apps.iter().any(|a| a.key == key) {
-                            s.notify_apps.push(crate::notifications::AppPolicy { key, label: crate::notifications::clean_field(label), delivery });
+                        if !key.is_empty()
+                            && s.notify_apps.len() < crate::notifications::MAX_APPS
+                            && !s.notify_apps.iter().any(|a| a.key == key)
+                        {
+                            s.notify_apps.push(crate::notifications::AppPolicy {
+                                key,
+                                label: crate::notifications::clean_field(label),
+                                delivery,
+                            });
                         }
                     }
                 }
                 "dnd_schedule" => {
-                    let parsed = v.split_once('-').and_then(|(a, b)| Some((a.parse::<u16>().ok()?, b.parse::<u16>().ok()?)));
+                    let parsed = v
+                        .split_once('-')
+                        .and_then(|(a, b)| Some((a.parse::<u16>().ok()?, b.parse::<u16>().ok()?)));
                     s.dnd_schedule = parsed.filter(|(a, b)| *a < 1440 && *b < 1440 && a != b);
                 }
                 "night_manual" => {
@@ -710,7 +762,9 @@ impl Settings {
                     }
                 }
                 "night_schedule" => {
-                    let parsed = v.split_once('-').and_then(|(a, b)| Some((a.parse::<u16>().ok()?, b.parse::<u16>().ok()?)));
+                    let parsed = v
+                        .split_once('-')
+                        .and_then(|(a, b)| Some((a.parse::<u16>().ok()?, b.parse::<u16>().ok()?)));
                     s.night.schedule = parsed.filter(|(a, b)| *a < 1440 && *b < 1440 && a != b);
                 }
                 "night_kelvin" => {
@@ -719,18 +773,33 @@ impl Settings {
                     }
                 }
                 "hot_corners" => {
-                    let parsed: Vec<_> = v.split(',').map(crate::hot_corners::HotAction::parse).collect();
+                    let parsed: Vec<_> = v
+                        .split(',')
+                        .map(crate::hot_corners::HotAction::parse)
+                        .collect();
                     if let [Some(a), Some(b), Some(c), Some(d)] = parsed[..] {
                         s.hot_corners = [a, b, c, d];
                     }
                 }
-                "alert_sound" => {if let Some(tone)=crate::sounds::Tone::parse(v) {s.sounds.tone=tone;}}
-                "alert_volume" => {if let Some(volume)=v.parse::<u8>().ok().filter(|v|*v<=100) {s.sounds.volume=volume;}}
+                "alert_sound" => {
+                    if let Some(tone) = crate::sounds::Tone::parse(v) {
+                        s.sounds.tone = tone;
+                    }
+                }
+                "alert_volume" => {
+                    if let Some(volume) = v.parse::<u8>().ok().filter(|v| *v <= 100) {
+                        s.sounds.volume = volume;
+                    }
+                }
                 "auto_headphones" => s.sounds.auto_headphones = v != "false",
                 "alert_sounds" | "interface_sounds" | "volume_feedback" => {
-                    if let Ok(on)=v.parse() {match k.trim() {
-                        "alert_sounds"=>s.sounds.alerts=on,"interface_sounds"=>s.sounds.interface=on,_=>s.sounds.volume_feedback=on,
-                    }}
+                    if let Ok(on) = v.parse() {
+                        match k.trim() {
+                            "alert_sounds" => s.sounds.alerts = on,
+                            "interface_sounds" => s.sounds.interface = on,
+                            _ => s.sounds.volume_feedback = on,
+                        }
+                    }
                 }
                 "notify_sounds" => {
                     if let Ok(v) = v.parse() {
@@ -743,7 +812,11 @@ impl Settings {
                     }
                 }
                 "dock_size" => {
-                    if let Some(v) = v.parse::<f32>().ok().filter(|v| crate::theme::DOCK_SIZES.contains(v)) {
+                    if let Some(v) = v
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|v| crate::theme::DOCK_SIZES.contains(v))
+                    {
                         s.dock_size = v;
                     }
                 }
@@ -785,7 +858,8 @@ impl Settings {
                 "animation_speed" => {
                     if let Ok(v) = v.parse::<f64>() {
                         if v.is_finite() {
-                            s.animation_speed = v.clamp(crate::animation::SPEED_MIN, crate::animation::SPEED_MAX);
+                            s.animation_speed =
+                                v.clamp(crate::animation::SPEED_MIN, crate::animation::SPEED_MAX);
                         }
                     }
                 }
@@ -845,20 +919,72 @@ impl Settings {
                     }
                 }
                 "monitor_layout" => {
-                    if let Ok(serde_json::Value::Array(rows))=serde_json::from_str(v) {
-                        s.monitor_layout=rows.into_iter().take(16).filter_map(|v|{
-                            let name=v.get("name")?.as_str()?.to_owned();let x=i32::try_from(v.get("x")?.as_i64()?).ok()?;let y=i32::try_from(v.get("y")?.as_i64()?).ok()?;
-                            if name.is_empty()||name.len()>128||name.chars().any(char::is_control)||x.unsigned_abs()>32768||y.unsigned_abs()>32768{return None;}
-                            Some(crate::monitors::Placement{name,x,y,primary:v.get("primary").and_then(|v|v.as_bool()).unwrap_or(false)})
-                        }).collect();
+                    if let Ok(serde_json::Value::Array(rows)) = serde_json::from_str(v) {
+                        s.monitor_layout = rows
+                            .into_iter()
+                            .take(16)
+                            .filter_map(|v| {
+                                let name = v.get("name")?.as_str()?.to_owned();
+                                let x = i32::try_from(v.get("x")?.as_i64()?).ok()?;
+                                let y = i32::try_from(v.get("y")?.as_i64()?).ok()?;
+                                if name.is_empty()
+                                    || name.len() > 128
+                                    || name.chars().any(char::is_control)
+                                    || x.unsigned_abs() > 32768
+                                    || y.unsigned_abs() > 32768
+                                {
+                                    return None;
+                                }
+                                Some(crate::monitors::Placement {
+                                    name,
+                                    x,
+                                    y,
+                                    primary: v
+                                        .get("primary")
+                                        .and_then(|v| v.as_bool())
+                                        .unwrap_or(false),
+                                })
+                            })
+                            .collect();
+                    }
+                }
+                "output_preferences" => {
+                    use crate::monitors::{Preference, Rotation};
+                    if let Ok(rows) =
+                        serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(v)
+                    {
+                        s.output_preferences = rows
+                            .into_iter()
+                            .filter_map(|(name, value)| {
+                                if name.is_empty()
+                                    || name.len() > 128
+                                    || name.chars().any(char::is_control)
+                                    || !value.is_object()
+                                {
+                                    return None;
+                                }
+                                let enabled = value
+                                    .get("enabled")
+                                    .and_then(|v| v.as_bool())
+                                    .unwrap_or(true);
+                                let rotation = value
+                                    .get("rotation")
+                                    .and_then(|v| v.as_u64())
+                                    .and_then(Rotation::from_degrees)
+                                    .unwrap_or_default();
+                                Some((name, Preference { enabled, rotation }))
+                            })
+                            .collect();
                     }
                 }
                 "display" => {
                     let fields: Vec<_> = v.split(';').collect();
                     if fields.len() == 4
-                        && fields[0]
-                            .chars()
-                            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                        && !fields[0].is_empty()
+                        && fields[0].len() <= 128
+                        && fields[0].chars().all(|c| {
+                            c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '@' | ':' | '.')
+                        })
                     {
                         if let (Ok(width), Ok(height), Ok(refresh)) = (
                             fields[1].parse::<i32>(),
@@ -905,7 +1031,10 @@ impl Settings {
             self.wallpaper.id(),self.scale.map(|v|format!("scale={v}\n")).unwrap_or_default(),
             self.dock_zoom,self.dock.as_ref().map(|d|format!("dock={}\n",d.join(","))).unwrap_or_default(),self.animations,self.keyboard.layouts.join(","),self.keyboard.shortcut.option(),
             self.display.as_ref().map(|d|format!("display={};{};{};{}\n",d.name,d.mode.width,d.mode.height,d.mode.refresh)).unwrap_or_default());
-        text.push_str(&format!("idle_lock_minutes={}\nidle_blank_minutes={}\nidle_suspend_minutes={}\n",self.power.lock,self.power.blank,self.power.suspend));
+        text.push_str(&format!(
+            "idle_lock_minutes={}\nidle_blank_minutes={}\nidle_suspend_minutes={}\n",
+            self.power.lock, self.power.blank, self.power.suspend
+        ));
         text.push_str(&format!("keyboard_caps={}\nkeyboard_typography={}\nkeyboard_repeat_delay={}\nkeyboard_repeat_rate={}\nkeyboard_app_ring={}\n", self.keyboard.caps.id(), self.keyboard.typography, self.keyboard.repeat_delay, self.keyboard.repeat_rate, self.keyboard.app_ring));
         text.push_str(&format!(
             "keyboard_typing_sound={}\nkeyboard_typing_profile={}\nkeyboard_typing_volume={}\nkeyboard_typing_mute_games={}\n",
@@ -914,24 +1043,41 @@ impl Settings {
             self.keyboard.typing_volume,
             self.keyboard.typing_mute_games,
         ));
-        for line in self.keybindings.lines() { text.push_str(&line); }
+        for line in self.keybindings.lines() {
+            text.push_str(&line);
+        }
         text.push_str(&format!("animation_speed={}\n", self.animation_speed));
         text.push_str(&format!("tray_colored_icons={}\n", self.tray_colored_icons));
         text.push_str(&format!("show_about={}\n", self.show_about));
         text.push_str(&format!("restore_session={}\n", self.restore_session));
         text.push_str(&format!("caffeine={}\n", self.caffeine));
         text.push_str(&format!("clipboard_history={}\n", self.clipboard_history));
-        text.push_str(&format!("first_run_completed={}\n", self.first_run_completed));
+        text.push_str(&format!(
+            "first_run_completed={}\n",
+            self.first_run_completed
+        ));
         text.push_str(&format!("dock_locked={}\n", self.dock_locked));
         text.push_str(&format!("do_not_disturb={}\n", self.do_not_disturb));
         text.push_str(&format!("xwayland_hidpi={}\n", self.xwayland_hidpi));
         text.push_str(&format!("dock_size={}\ndock_autohide={}\ndock_minimize_to_app={}\ngame_mode={}\ndock_edge={}\ngtk_theme={}\n", self.dock_size, self.dock_autohide, self.dock_minimize_to_app, self.game_mode, self.dock_edge.id(), self.gtk_theme));
-        text.push_str(&format!("notify_sounds={}\ndnd_urgent={}\n", self.notify_sounds, self.dnd_urgent));
+        text.push_str(&format!(
+            "notify_sounds={}\ndnd_urgent={}\n",
+            self.notify_sounds, self.dnd_urgent
+        ));
         text.push_str(&format!("alert_sounds={}\nalert_sound={}\nalert_volume={}\ninterface_sounds={}\nvolume_feedback={}\n",
             self.sounds.alerts,self.sounds.tone.id(),self.sounds.volume,self.sounds.interface,self.sounds.volume_feedback));
-        text.push_str(&format!("auto_headphones={}\n", self.sounds.auto_headphones));
-        text.push_str(&format!("hot_corners={}\n", self.hot_corners.map(|a| a.id()).join(",")));
-        text.push_str(&format!("night_manual={}\nnight_kelvin={}\n", self.night.manual, self.night.kelvin));
+        text.push_str(&format!(
+            "auto_headphones={}\n",
+            self.sounds.auto_headphones
+        ));
+        text.push_str(&format!(
+            "hot_corners={}\n",
+            self.hot_corners.map(|a| a.id()).join(",")
+        ));
+        text.push_str(&format!(
+            "night_manual={}\nnight_kelvin={}\n",
+            self.night.manual, self.night.kelvin
+        ));
         if let Some((from, to)) = self.night.schedule {
             text.push_str(&format!("night_schedule={from}-{to}\n"));
         }
@@ -939,7 +1085,12 @@ impl Settings {
             text.push_str(&format!("dnd_schedule={from}-{to}\n"));
         }
         for a in &self.notify_apps {
-            text.push_str(&format!("notify_app={}|{}|{}\n", a.key, a.label, a.delivery.id()));
+            text.push_str(&format!(
+                "notify_app={}|{}|{}\n",
+                a.key,
+                a.label,
+                a.delivery.id()
+            ));
         }
         let pt = &self.pointer;
         if let Some(theme) = pt.cursor_theme.as_deref().filter(|t| valid_theme(t)) {
@@ -960,9 +1111,15 @@ impl Settings {
             wp.shuffle,
             wp.changed
         ));
-        text.push_str(&format!("screenshot_format={}\n", self.screenshot_format.id()));
+        text.push_str(&format!(
+            "screenshot_format={}\n",
+            self.screenshot_format.id()
+        ));
         if let Some(dir) = &self.screenshot_dir {
-            text.push_str(&format!("screenshot_dir={}\n", crate::screenshot::encode_dir_id(dir)));
+            text.push_str(&format!(
+                "screenshot_dir={}\n",
+                crate::screenshot::encode_dir_id(dir)
+            ));
         }
         text.push_str(&format!(
             "screen_capture_policy={}\nscreen_capture_cursor={}\n",
@@ -988,12 +1145,39 @@ impl Settings {
                 }
             }
         }
-        if let Some((x, y)) = self.drop_shelf_pos.filter(|(x, y)| x.is_finite() && y.is_finite()) {
+        if let Some((x, y)) = self
+            .drop_shelf_pos
+            .filter(|(x, y)| x.is_finite() && y.is_finite())
+        {
             text.push_str(&format!("drop_shelf_pos={x:.1},{y:.1}\n"));
         }
-        if !self.monitor_layout.is_empty(){
-            let rows:Vec<_>=self.monitor_layout.iter().take(16).map(|m|serde_json::json!({"name":m.name,"x":m.x,"y":m.y,"primary":m.primary})).collect();
-            text.push_str(&format!("monitor_layout={}\n",serde_json::Value::Array(rows)));
+        if !self.monitor_layout.is_empty() {
+            let rows: Vec<_> = self
+                .monitor_layout
+                .iter()
+                .take(16)
+                .map(|m| serde_json::json!({"name":m.name,"x":m.x,"y":m.y,"primary":m.primary}))
+                .collect();
+            text.push_str(&format!(
+                "monitor_layout={}\n",
+                serde_json::Value::Array(rows)
+            ));
+        }
+        if !self.output_preferences.is_empty() {
+            let rows: serde_json::Map<_, _> = self
+                .output_preferences
+                .iter()
+                .map(|(name, p)| {
+                    (
+                        name.clone(),
+                        serde_json::json!({"enabled": p.enabled, "rotation": p.rotation.degrees()}),
+                    )
+                })
+                .collect();
+            text.push_str(&format!(
+                "output_preferences={}\n",
+                serde_json::Value::Object(rows)
+            ));
         }
         text
     }
@@ -1092,26 +1276,51 @@ mod tests {
     #[test]
     fn idle_preferences_default_to_off_and_reject_invalid_intervals() {
         use super::Settings;
-        assert_eq!(Settings::parse("").power, crate::power::Preferences::default());
-        let saved = Settings::parse("idle_lock_minutes=5\nidle_blank_minutes=10\nidle_suspend_minutes=30\n");
-        assert_eq!(Settings::parse(&saved.text()).power, crate::power::Preferences {lock:5,blank:10,suspend:30});
-        let invalid = Settings::parse("idle_lock_minutes=-1\nidle_blank_minutes=NaN\nidle_suspend_minutes=1441\n");
+        assert_eq!(
+            Settings::parse("").power,
+            crate::power::Preferences::default()
+        );
+        let saved = Settings::parse(
+            "idle_lock_minutes=5\nidle_blank_minutes=10\nidle_suspend_minutes=30\n",
+        );
+        assert_eq!(
+            Settings::parse(&saved.text()).power,
+            crate::power::Preferences {
+                lock: 5,
+                blank: 10,
+                suspend: 30
+            }
+        );
+        let invalid = Settings::parse(
+            "idle_lock_minutes=-1\nidle_blank_minutes=NaN\nidle_suspend_minutes=1441\n",
+        );
         assert_eq!(invalid.power, crate::power::Preferences::default());
     }
     use super::*;
     #[test]
     fn system_sound_preferences_round_trip_and_validate() {
-        let mut s=Settings::parse("");assert_eq!(s.sounds,crate::sounds::Preferences::default());
-        s.sounds=crate::sounds::Preferences {alerts:false,tone:crate::sounds::Tone::Drop,volume:75,interface:false,volume_feedback:true,auto_headphones:false};
-        assert_eq!(Settings::parse(&s.text()).sounds,s.sounds);
+        let mut s = Settings::parse("");
+        assert_eq!(s.sounds, crate::sounds::Preferences::default());
+        s.sounds = crate::sounds::Preferences {
+            alerts: false,
+            tone: crate::sounds::Tone::Drop,
+            volume: 75,
+            interface: false,
+            volume_feedback: true,
+            auto_headphones: false,
+        };
+        assert_eq!(Settings::parse(&s.text()).sounds, s.sounds);
         assert_eq!(Settings::parse("alert_volume=101\nalert_volume=-1\nalert_volume=NaN\nalert_sound=../x\nalert_sounds=yes\ninterface_sounds=no\nvolume_feedback=1").sounds,crate::sounds::Preferences::default());
-        assert_eq!(Settings::parse("alert_volume=0").sounds.volume,0);
+        assert_eq!(Settings::parse("alert_volume=0").sounds.volume, 0);
     }
     #[test]
     fn keyboard_typing_sound_preferences_round_trip_and_validate() {
         let mut s = Settings::parse("");
         assert!(!s.keyboard.typing_sound);
-        assert_eq!(s.keyboard.typing_profile, crate::typing_sound::TypingProfile::Oreo);
+        assert_eq!(
+            s.keyboard.typing_profile,
+            crate::typing_sound::TypingProfile::Oreo
+        );
         assert_eq!(s.keyboard.typing_volume, 65);
         assert!(!s.keyboard.typing_mute_games);
 
@@ -1121,13 +1330,19 @@ mod tests {
         s.keyboard.typing_mute_games = true;
         let restored = Settings::parse(&s.text());
         assert!(restored.keyboard.typing_sound);
-        assert_eq!(restored.keyboard.typing_profile, crate::typing_sound::TypingProfile::CrystalPurple);
+        assert_eq!(
+            restored.keyboard.typing_profile,
+            crate::typing_sound::TypingProfile::CrystalPurple
+        );
         assert_eq!(restored.keyboard.typing_volume, 85);
         assert!(restored.keyboard.typing_mute_games);
 
         let bad = Settings::parse("keyboard_typing_volume=150\nkeyboard_typing_profile=unknown\nkeyboard_typing_sound=maybe\nkeyboard_typing_mute_games=2");
         assert!(!bad.keyboard.typing_sound);
-        assert_eq!(bad.keyboard.typing_profile, crate::typing_sound::TypingProfile::Oreo);
+        assert_eq!(
+            bad.keyboard.typing_profile,
+            crate::typing_sound::TypingProfile::Oreo
+        );
         assert_eq!(bad.keyboard.typing_volume, 65);
         assert!(!bad.keyboard.typing_mute_games);
     }
@@ -1142,8 +1357,16 @@ mod tests {
         assert!(s.dnd_urgent);
         s.dnd_urgent = false;
         s.notify_apps = vec![
-            AppPolicy { key: "org.telegram.desktop".into(), label: "Telegram".into(), delivery: Delivery::CenterOnly },
-            AppPolicy { key: "firefox".into(), label: "Firefox".into(), delivery: Delivery::Off },
+            AppPolicy {
+                key: "org.telegram.desktop".into(),
+                label: "Telegram".into(),
+                delivery: Delivery::CenterOnly,
+            },
+            AppPolicy {
+                key: "firefox".into(),
+                label: "Firefox".into(),
+                delivery: Delivery::Off,
+            },
         ];
         let restored = Settings::parse(&s.text());
         assert!(restored.do_not_disturb && !restored.notify_sounds && !restored.dnd_urgent);
@@ -1152,44 +1375,146 @@ mod tests {
         assert_eq!(restored.hot_corners, [H::None; 4]);
         s.hot_corners = [H::Launchpad, H::None, H::Lock, H::Notifications];
         assert_eq!(Settings::parse(&s.text()).hot_corners, s.hot_corners);
-        assert_eq!(Settings::parse("hot_corners=lock,none").hot_corners, [H::None; 4], "incomplete");
-        s.night = crate::night::Preferences { manual: true, schedule: Some((1320, 420)), kelvin: 3400 };
+        assert_eq!(
+            Settings::parse("hot_corners=lock,none").hot_corners,
+            [H::None; 4],
+            "incomplete"
+        );
+        s.night = crate::night::Preferences {
+            manual: true,
+            schedule: Some((1320, 420)),
+            kelvin: 3400,
+        };
         assert_eq!(Settings::parse(&s.text()).night, s.night);
         let bad = Settings::parse("night_kelvin=100\nnight_schedule=5-5\nnight_manual=yes");
         assert_eq!(bad.night, crate::night::Preferences::default());
-        assert_eq!(Settings::parse("hot_corners=lock,none,boom,none").hot_corners, [H::None; 4], "unknown action");
+        assert_eq!(
+            Settings::parse("hot_corners=lock,none,boom,none").hot_corners,
+            [H::None; 4],
+            "unknown action"
+        );
         s.dnd_schedule = Some((1320, 420));
         assert_eq!(Settings::parse(&s.text()).dnd_schedule, Some((1320, 420)));
-        for bad in ["dnd_schedule=1440-1", "dnd_schedule=60-60", "dnd_schedule=x", "dnd_schedule=10"] {
+        for bad in [
+            "dnd_schedule=1440-1",
+            "dnd_schedule=60-60",
+            "dnd_schedule=x",
+            "dnd_schedule=10",
+        ] {
             assert_eq!(Settings::parse(bad).dnd_schedule, None, "{bad}");
         }
         assert_eq!(restored.notify_apps, s.notify_apps);
         let bad = Settings::parse("notify_app=x|X|loud\nnotify_app=|Y|off\nnotify_app=a|A|off\nnotify_app=a|B|banners\nnotify_app=only\n");
-        assert_eq!(bad.notify_apps, [AppPolicy { key: "a".into(), label: "A".into(), delivery: Delivery::Off }]);
+        assert_eq!(
+            bad.notify_apps,
+            [AppPolicy {
+                key: "a".into(),
+                label: "A".into(),
+                delivery: Delivery::Off
+            }]
+        );
     }
 
     #[test]
-    fn monitor_layout_round_trips_and_rejects_unbounded_or_control_coordinates(){
-        let mut s=Settings::default();s.monitor_layout=vec![crate::monitors::Placement{name:"DP-1".into(),x:-1920,y:120,primary:true}];
-        assert_eq!(Settings::parse(&s.text()).monitor_layout,s.monitor_layout);
-        assert!(Settings::parse(r#"monitor_layout=[{"name":"DP-1","x":9999999999,"y":0}]"#).monitor_layout.is_empty());
-        assert!(Settings::parse(r#"monitor_layout=[{"name":"DP-1","x":-32769,"y":0}]"#).monitor_layout.is_empty());
+    fn monitor_layout_round_trips_and_rejects_unbounded_or_control_coordinates() {
+        let mut s = Settings::default();
+        s.monitor_layout = vec![crate::monitors::Placement {
+            name: "DP-1".into(),
+            x: -1920,
+            y: 120,
+            primary: true,
+        }];
+        assert_eq!(Settings::parse(&s.text()).monitor_layout, s.monitor_layout);
+        assert!(
+            Settings::parse(r#"monitor_layout=[{"name":"DP-1","x":9999999999,"y":0}]"#)
+                .monitor_layout
+                .is_empty()
+        );
+        assert!(
+            Settings::parse(r#"monitor_layout=[{"name":"DP-1","x":-32769,"y":0}]"#)
+                .monitor_layout
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn output_preferences_round_trip_separately_from_layout_and_mode() {
+        use crate::monitors::{Preference, Rotation};
+        let mut settings = Settings::parse(concat!(
+            "display=DP-1@0000:03:00.0;1920;1080;60000\n",
+            r#"monitor_layout=[{"name":"DP-1","x":0,"y":0,"primary":true}]"#,
+            "\n",
+        ));
+        assert!(settings.output_preferences.is_empty());
+        assert_eq!(settings.display.as_ref().unwrap().name, "DP-1@0000:03:00.0");
+        settings.output_preferences.insert(
+            "DP-1".into(),
+            Preference {
+                enabled: false,
+                rotation: Rotation::Left,
+            },
+        );
+        settings.output_preferences.insert(
+            "Virtual-2".into(),
+            Preference {
+                enabled: true,
+                rotation: Rotation::Right,
+            },
+        );
+        let reopened = Settings::parse(&settings.text());
+        assert_eq!(reopened.output_preferences, settings.output_preferences);
+        assert_eq!(reopened.monitor_layout, settings.monitor_layout);
+        assert_eq!(
+            reopened.display.unwrap().mode,
+            settings.display.unwrap().mode
+        );
+
+        let malformed = Settings::parse(
+            r#"output_preferences={"DP-1":{"rotation":12},"Virtual-2":{"enabled":false},"":{}}"#,
+        );
+        assert_eq!(malformed.output_preferences["DP-1"], Preference::default());
+        assert_eq!(
+            malformed.output_preferences["Virtual-2"],
+            Preference {
+                enabled: false,
+                rotation: Rotation::Normal
+            }
+        );
+        assert_eq!(malformed.output_preferences.len(), 2);
     }
     #[test]
     fn custom_shortcuts_survive_the_settings_file() {
         use crate::shortcuts::{Action as A, Chord, CTRL, SUPER};
         let mut s = Settings::default();
-        s.keybindings.set(A::Search, Some(Chord {mods:CTRL|SUPER,key:112})).unwrap();
+        s.keybindings
+            .set(
+                A::Search,
+                Some(Chord {
+                    mods: CTRL | SUPER,
+                    key: 112,
+                }),
+            )
+            .unwrap();
         s.keybindings.set(A::Files, None).unwrap();
         let back = Settings::parse(&s.text());
-        assert_eq!(back.keybindings,s.keybindings);
-        assert_eq!(Settings::parse("keybinding=files;999;123" ).keybindings,Default::default());
+        assert_eq!(back.keybindings, s.keybindings);
+        assert_eq!(
+            Settings::parse("keybinding=files;999;123").keybindings,
+            Default::default()
+        );
     }
 
     #[test]
     fn key_repeat_and_caps_lock_round_trip_and_compile() {
         let mut s = Settings::default();
-        assert_eq!((s.keyboard.repeat_delay, s.keyboard.repeat_rate, s.keyboard.caps), (250, 35, Caps::Normal));
+        assert_eq!(
+            (
+                s.keyboard.repeat_delay,
+                s.keyboard.repeat_rate,
+                s.keyboard.caps
+            ),
+            (250, 35, Caps::Normal)
+        );
         assert_eq!(s.keyboard.options(), "grp:alt_shift_toggle");
         s.keyboard.caps = Caps::Escape;
         s.keyboard.repeat_delay = 400;
@@ -1207,32 +1532,71 @@ mod tests {
         s.keyboard.typography = true;
         let back = Settings::parse(&s.text());
         assert_eq!(back.keyboard, s.keyboard);
-        assert_eq!(back.keyboard.options(), "grp:alt_shift_toggle,caps:escape,misc:typo,lv3:ralt_switch");
+        assert_eq!(
+            back.keyboard.options(),
+            "grp:alt_shift_toggle,caps:escape,misc:typo,lv3:ralt_switch"
+        );
         s.keyboard.typography = false;
-        let bad = Settings::parse("keyboard_repeat_delay=3\nkeyboard_repeat_rate=9999\nkeyboard_caps=boom");
-        assert_eq!((bad.keyboard.repeat_delay, bad.keyboard.repeat_rate, bad.keyboard.caps), (250, 35, Caps::Normal));
+        let bad = Settings::parse(
+            "keyboard_repeat_delay=3\nkeyboard_repeat_rate=9999\nkeyboard_caps=boom",
+        );
+        assert_eq!(
+            (
+                bad.keyboard.repeat_delay,
+                bad.keyboard.repeat_rate,
+                bad.keyboard.caps
+            ),
+            (250, 35, Caps::Normal)
+        );
         assert_eq!(Caps::Off.next(), Caps::Normal);
         let mut k = Keyboard::default();
         k.shortcut = Shortcut::CtrlSpace;
         k.set_switch(Switch::CapsLock);
-        assert_eq!((k.switch(), k.caps, k.options().as_str()), (Switch::CapsLock, Caps::Layout, ""));
-        let back = Settings::parse(&Settings { keyboard: k.clone(), ..Settings::default() }.text());
+        assert_eq!(
+            (k.switch(), k.caps, k.options().as_str()),
+            (Switch::CapsLock, Caps::Layout, "")
+        );
+        let back = Settings::parse(
+            &Settings {
+                keyboard: k.clone(),
+                ..Settings::default()
+            }
+            .text(),
+        );
         assert_eq!(back.keyboard.switch(), Switch::CapsLock);
         k.set_switch(Switch::Chord(Shortcut::CtrlShift));
-        assert_eq!((k.caps, k.options().as_str()), (Caps::Normal, "grp:ctrl_shift_toggle"));
+        assert_eq!(
+            (k.caps, k.options().as_str()),
+            (Caps::Normal, "grp:ctrl_shift_toggle")
+        );
         k.caps = Caps::Escape;
         k.set_switch(Switch::Chord(Shortcut::AltShift));
-        assert_eq!(k.caps, Caps::Escape, "a chord leaves other Caps Lock jobs alone");
+        assert_eq!(
+            k.caps,
+            Caps::Escape,
+            "a chord leaves other Caps Lock jobs alone"
+        );
         s.dock_size = 64.0;
         s.dock_autohide = true;
         s.dock_minimize_to_app = false;
         s.game_mode = false;
         let back = Settings::parse(&s.text());
-        assert!(back.dock_size == 64.0 && back.dock_autohide && !back.dock_minimize_to_app && !back.game_mode);
+        assert!(
+            back.dock_size == 64.0
+                && back.dock_autohide
+                && !back.dock_minimize_to_app
+                && !back.game_mode
+        );
         assert!(Settings::default().dock_minimize_to_app && Settings::default().game_mode);
         s.dock_edge = crate::theme::DockEdge::Left;
-        assert_eq!(Settings::parse(&s.text()).dock_edge, crate::theme::DockEdge::Left);
-        assert_eq!(Settings::parse("dock_edge=top").dock_edge, crate::theme::DockEdge::Bottom);
+        assert_eq!(
+            Settings::parse(&s.text()).dock_edge,
+            crate::theme::DockEdge::Left
+        );
+        assert_eq!(
+            Settings::parse("dock_edge=top").dock_edge,
+            crate::theme::DockEdge::Bottom
+        );
         assert_eq!(Settings::parse("dock_size=13").dock_size, 50.0);
     }
 
@@ -1267,7 +1631,9 @@ mod tests {
             left_handed: true,
         };
         assert_eq!(Settings::parse(&settings.text()).pointer, settings.pointer);
-        let bad = Settings::parse("cursor_theme=../../etc\ncursor_size=13\npointer_speed=NaN\nleft_handed=maybe\n");
+        let bad = Settings::parse(
+            "cursor_theme=../../etc\ncursor_size=13\npointer_speed=NaN\nleft_handed=maybe\n",
+        );
         assert_eq!(bad.pointer, Pointer::default());
         assert_eq!(Settings::parse("pointer_speed=7").pointer.speed, 1.0);
     }
@@ -1334,17 +1700,42 @@ mod tests {
             "accent_color=neon\nhighlight_color=bogus\ntext_size=huge\nhigh_contrast=maybe\nreduce_transparency=1\nsticky_keys=yes\n",
         );
         assert_eq!(
-            (bad.accent_color, bad.highlight_color, bad.text_size, bad.high_contrast, bad.reduce_transparency, bad.sticky_keys),
-            (AccentColor::Blue, None, TextSize::Default, false, false, false)
+            (
+                bad.accent_color,
+                bad.highlight_color,
+                bad.text_size,
+                bad.high_contrast,
+                bad.reduce_transparency,
+                bad.sticky_keys
+            ),
+            (
+                AccentColor::Blue,
+                None,
+                TextSize::Default,
+                false,
+                false,
+                false
+            )
         );
     }
     #[test]
     fn typewriter_is_a_variant_of_the_russian_layout() {
-        let k = Keyboard { layouts: vec!["us".into(), "ru(typewriter)".into(), "de".into()], ..Default::default() };
-        assert_eq!(k.layout_variant(), ("us,ru,de".into(), ",typewriter,".into()));
+        let k = Keyboard {
+            layouts: vec!["us".into(), "ru(typewriter)".into(), "de".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            k.layout_variant(),
+            ("us,ru,de".into(), ",typewriter,".into())
+        );
         let map = k.compile().unwrap();
-        assert!(map.contains("Russian (typewriter)"), "вариант не попал в раскладку");
-        let saved = Settings::parse("keyboard_layouts=us,ru(typewriter)\n").keyboard.layouts;
+        assert!(
+            map.contains("Russian (typewriter)"),
+            "вариант не попал в раскладку"
+        );
+        let saved = Settings::parse("keyboard_layouts=us,ru(typewriter)\n")
+            .keyboard
+            .layouts;
         assert_eq!(saved, ["us", "ru(typewriter)"]);
     }
     #[test]
@@ -1425,7 +1816,11 @@ impl crate::FeatherCompositor {
             let _ = device.config_tap_set_enabled(p.tap_to_click);
         }
         if device.config_scroll_has_natural_scroll() {
-            let _ = device.config_scroll_set_natural_scroll_enabled(if touchpad { p.natural_touchpad } else { p.natural_mouse });
+            let _ = device.config_scroll_set_natural_scroll_enabled(if touchpad {
+                p.natural_touchpad
+            } else {
+                p.natural_mouse
+            });
         }
         if device.config_accel_is_available() {
             let _ = device.config_accel_set_speed(p.speed);
@@ -1443,11 +1838,15 @@ impl crate::FeatherCompositor {
         }
         self.input_devices = devices;
         let p = self.pointer_config.clone();
-        self.cursor.configure(p.cursor_theme.as_deref(), p.cursor_size);
+        self.cursor
+            .configure(p.cursor_theme.as_deref(), p.cursor_size);
         if self.backend.is_drm() || self.larvis_desktop {
             self.cursor.preload(self.scale_factor);
         }
-        crate::apps::set_cursor_env(crate::cursor::theme_name(p.cursor_theme.as_deref()), p.cursor_size);
+        crate::apps::set_cursor_env(
+            crate::cursor::theme_name(p.cursor_theme.as_deref()),
+            p.cursor_size,
+        );
         if !self.backend.is_drm() {
             // Inside the labwc kiosk session labwc owns libinput and the cursor
             crate::labwc::apply(p, self.scale_factor);

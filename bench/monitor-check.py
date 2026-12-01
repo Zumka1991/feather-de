@@ -96,7 +96,7 @@ p.add_argument('--host',required=True); p.add_argument('--scale',default='1'); p
 p.add_argument('--screenshot',action='store_true'); p.add_argument('--mode',choices=['native','external','restore','all'],default='all')
 a=p.parse_args(); root=(a.output or Path(tempfile.mkdtemp(prefix='feather-monitors-'))).resolve(); root.mkdir(parents=True,exist_ok=True)
 config=root/'config/feather-de'; config.mkdir(parents=True,exist_ok=True)
-if a.mode!='restore': (config/'settings.conf').write_text('show_about=false\n')
+if a.mode in ('native', 'all'): (config/'settings.conf').write_text('show_about=false\n')
 reports=[]
 def sample(pid):
     proc=Path(f'/proc/{pid}'); fields=(proc/'stat').read_text().rsplit(')',1)[1].split()

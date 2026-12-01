@@ -102,38 +102,85 @@ pub enum Choice {
 }
 /// Labels of a choice's options and the index of the current one.
 fn choice_options(choice: Choice, c: &Context<'_>) -> (Vec<String>, Option<usize>) {
-    fn pick<T: PartialEq + Copy>(all: &[T], current: T, label: impl Fn(T) -> String) -> (Vec<String>, Option<usize>) {
-        (all.iter().map(|v| label(*v)).collect(), all.iter().position(|v| *v == current))
+    fn pick<T: PartialEq + Copy>(
+        all: &[T],
+        current: T,
+        label: impl Fn(T) -> String,
+    ) -> (Vec<String>, Option<usize>) {
+        (
+            all.iter().map(|v| label(*v)).collect(),
+            all.iter().position(|v| *v == current),
+        )
     }
     match choice {
         Choice::Idle(i) => {
-            let current = match i { 0 => c.power.lock, 1 => c.power.blank, _ => c.power.suspend };
-            pick(&crate::power::Preferences::TIMES, current, crate::power::Preferences::label)
+            let current = match i {
+                0 => c.power.lock,
+                1 => c.power.blank,
+                _ => c.power.suspend,
+            };
+            pick(
+                &crate::power::Preferences::TIMES,
+                current,
+                crate::power::Preferences::label,
+            )
         }
-        Choice::DndWindow => pick(&crate::shell::DND_WINDOWS, c.dnd_schedule.unwrap_or((0, 0)), crate::shell::dnd_window_label),
-        Choice::NightWindow => pick(&crate::night::WINDOWS, c.night.schedule.unwrap_or((0, 0)), crate::shell::dnd_window_label),
+        Choice::DndWindow => pick(
+            &crate::shell::DND_WINDOWS,
+            c.dnd_schedule.unwrap_or((0, 0)),
+            crate::shell::dnd_window_label,
+        ),
+        Choice::NightWindow => pick(
+            &crate::night::WINDOWS,
+            c.night.schedule.unwrap_or((0, 0)),
+            crate::shell::dnd_window_label,
+        ),
         Choice::NightWarmth => {
             let all = crate::night::WARMTH;
-            (all.iter().map(|(_, l)| l.to_string()).collect(), all.iter().position(|(k, _)| *k == c.night.kelvin))
+            (
+                all.iter().map(|(_, l)| l.to_string()).collect(),
+                all.iter().position(|(k, _)| *k == c.night.kelvin),
+            )
         }
-        Choice::HotCorner(i) => pick(&crate::hot_corners::HotAction::ALL, c.hot_corners[i.min(3)], |a| a.label().into()),
-        Choice::AlertTone => pick(&crate::sounds::Tone::ALL, c.sounds.tone, |t| t.label().into()),
+        Choice::HotCorner(i) => pick(
+            &crate::hot_corners::HotAction::ALL,
+            c.hot_corners[i.min(3)],
+            |a| a.label().into(),
+        ),
+        Choice::AlertTone => pick(&crate::sounds::Tone::ALL, c.sounds.tone, |t| {
+            t.label().into()
+        }),
         Choice::NotifyDelivery(i) => match c.notify_apps.get(i) {
-            Some(app) => pick(&crate::notifications::Delivery::ALL, app.delivery, |d| d.label().into()),
+            Some(app) => pick(&crate::notifications::Delivery::ALL, app.delivery, |d| {
+                d.label().into()
+            }),
             None => (Vec::new(), None),
         },
-        Choice::CapsLock => pick(&crate::settings::Caps::ALL, c.keyboard.caps, |k| k.label().into()),
-        Choice::TypingProfile => pick(&crate::typing_sound::TypingProfile::ALL, c.keyboard.typing_profile, |p| p.label().into()),
-        Choice::Region => pick(&crate::theme::Region::ALL, crate::theme::region(), |r| r.label().into()),
+        Choice::CapsLock => pick(&crate::settings::Caps::ALL, c.keyboard.caps, |k| {
+            k.label().into()
+        }),
+        Choice::TypingProfile => pick(
+            &crate::typing_sound::TypingProfile::ALL,
+            c.keyboard.typing_profile,
+            |p| p.label().into(),
+        ),
+        Choice::Region => pick(&crate::theme::Region::ALL, crate::theme::region(), |r| {
+            r.label().into()
+        }),
         Choice::DisplayMode => pick(c.modes, c.current, Mode::label),
         Choice::StreamOutput(index) => {
             let labels = c.audio.sinks.iter().map(|s| s.label.clone()).collect();
-            let current = c.audio.streams.iter().find(|s| s.index == index).and_then(|st| {
-                c.audio
-                    .sinks
-                    .iter()
-                    .position(|s| (!st.sink_name.is_empty() && s.name == st.sink_name) || s.index == st.sink_index)
-            });
+            let current = c
+                .audio
+                .streams
+                .iter()
+                .find(|s| s.index == index)
+                .and_then(|st| {
+                    c.audio.sinks.iter().position(|s| {
+                        (!st.sink_name.is_empty() && s.name == st.sink_name)
+                            || s.index == st.sink_index
+                    })
+                });
             (labels, current)
         }
     }
@@ -216,14 +263,20 @@ pub enum Action {
     RemoveScreenCaptureApp(String),
     ClearScreenCaptureApps,
     AppPicker(crate::system_preferences::DefaultKind),
-    DefaultApp { kind: crate::system_preferences::DefaultKind, id: String },
+    DefaultApp {
+        kind: crate::system_preferences::DefaultKind,
+        id: String,
+    },
     AutostartPicker(bool),
     AutostartSearchFocus,
     AutostartSearchSubmit,
     AddAutostart(String),
     RestoreSession,
     ClipboardHistory,
-    ToggleAutostart { id: String, enabled: bool },
+    ToggleAutostart {
+        id: String,
+        enabled: bool,
+    },
     RemoveAutostart(String),
     RefreshSystem,
     Ntp,
@@ -263,8 +316,10 @@ pub enum Action {
     Scale(f64),
     XwaylandHidpi,
     ModeStep(i32),
+    SelectDisplay(String),
+    OutputChange(crate::monitors::Change),
     PrimaryMonitor(String),
-    PositionMonitor(String,u8),
+    PositionMonitor(String, crate::monitors::Side),
     ApplyMode,
     KeepMode,
     RevertMode,
@@ -312,9 +367,10 @@ pub struct Panel {
     pub shortcut_capture: Option<crate::shortcuts::Action>,
     pub keyboard_generation: u64,
     pub error: Option<String>,
+    pub selected_display: Option<String>,
     pub selected_mode: Option<usize>,
     pub confirming: bool,
-    pub queued_mode: Option<(usize, bool)>,
+    pub queued_mode: Option<(Mode, bool)>,
     pub scroll: f32,
     pub picker_scroll: f32,
     pub audio_drag: Option<(R, crate::controls::Control)>,
@@ -338,7 +394,8 @@ pub struct Context<'a> {
     pub scale: f64,
     pub xwayland_hidpi: bool,
     pub display_name: &'a str,
-    pub monitors: Vec<crate::monitors::Info>,
+    pub monitors: Vec<crate::monitors::DisplayPreview>,
+    pub virtual_displays: bool,
     pub modes: &'a [Mode],
     pub current: Mode,
     pub direct: bool,
@@ -387,7 +444,8 @@ pub struct FrameJob {
     pub scale: f64,
     pub xwayland_hidpi: bool,
     pub display_name: String,
-    pub monitors: Vec<crate::monitors::Info>,
+    pub monitors: Vec<crate::monitors::DisplayPreview>,
+    pub virtual_displays: bool,
     pub modes: Vec<Mode>,
     pub current: Mode,
     pub direct: bool,
@@ -425,7 +483,8 @@ impl FrameJob {
         Self {
             system: c.system.clone(),
             pointer: c.pointer.clone(),
-            power: c.power,power_ready:c.power_ready,
+            power: c.power,
+            power_ready: c.power_ready,
             pointer_managed: c.pointer_managed,
             wallpaper_image: c.wallpaper_image.cloned(),
             wallpaper_prefs: c.wallpaper_prefs,
@@ -444,6 +503,7 @@ impl FrameJob {
             xwayland_hidpi: c.xwayland_hidpi,
             display_name: c.display_name.into(),
             monitors: c.monitors.clone(),
+            virtual_displays: c.virtual_displays,
             modes: c.modes.to_vec(),
             current: c.current,
             direct: c.direct,
@@ -475,7 +535,8 @@ impl FrameJob {
         Context {
             system: self.system.clone(),
             pointer: self.pointer.clone(),
-            power:self.power,power_ready:self.power_ready,
+            power: self.power,
+            power_ready: self.power_ready,
             pointer_managed: self.pointer_managed,
             keyboard: &self.keyboard,
             active: self.active,
@@ -488,6 +549,7 @@ impl FrameJob {
             xwayland_hidpi: self.xwayland_hidpi,
             display_name: &self.display_name,
             monitors: self.monitors.clone(),
+            virtual_displays: self.virtual_displays,
             modes: &self.modes,
             current: self.current,
             direct: self.direct,
@@ -518,13 +580,33 @@ impl FrameJob {
 const TOOLBAR_CLIP: f32 = 12.0;
 /// Sidebar groups, like the sections of macOS System Settings.
 const SIDEBAR: [&[Page]; 3] = [
-    &[Page::Appearance, Page::Accessibility, Page::Desktop, Page::Displays],
-    &[Page::Network, Page::Bluetooth, Page::Keyboard, Page::Pointer, Page::Sound],
-    &[Page::Notifications, Page::Privacy, Page::Defaults, Page::Language, Page::DateTime, Page::Power],
+    &[
+        Page::Appearance,
+        Page::Accessibility,
+        Page::Desktop,
+        Page::Displays,
+    ],
+    &[
+        Page::Network,
+        Page::Bluetooth,
+        Page::Keyboard,
+        Page::Pointer,
+        Page::Sound,
+    ],
+    &[
+        Page::Notifications,
+        Page::Privacy,
+        Page::Defaults,
+        Page::Language,
+        Page::DateTime,
+        Page::Power,
+    ],
 ];
-fn side_width(w: f32) -> f32 {
+fn side_width(w: f32, page: Page) -> f32 {
     if w >= 720.0 {
         220.0
+    } else if page == Page::Displays {
+        184.0_f32.min((w * 0.32).round())
     } else {
         184.0
     }
@@ -533,7 +615,21 @@ fn side_width(w: f32) -> f32 {
 enum Style {
     Sidebar(Page, bool),
     Hero(Page),
-    Display,
+    Display {
+        active: bool,
+        selected: bool,
+        primary: bool,
+        number: Option<usize>,
+    },
+    DisplayLegend {
+        number: usize,
+        selected: bool,
+        primary: bool,
+    },
+    DisplaySide {
+        side: crate::monitors::Side,
+        selected: bool,
+    },
     Header,
     Footer,
     Group,
@@ -554,9 +650,15 @@ enum Style {
     Push(bool),
     Popup,
     Mini,
-    Source { badge: &'static str, selected: bool },
+    Source {
+        badge: &'static str,
+        selected: bool,
+    },
     Preview(bool, bool),
-    ColorSwatch { color: Option<crate::theme::AccentColor>, selected: bool },
+    ColorSwatch {
+        color: Option<crate::theme::AccentColor>,
+        selected: bool,
+    },
     Wallpaper(usize, bool),
     Gradient(WallpaperTheme, bool),
     /// The applied wallpaper on a small monitor, with facts about it
@@ -639,7 +741,10 @@ impl Layout {
     }
     fn header(&mut self, text: &str) {
         // Sections breathe like macOS forms; the first one sits right under the hero card.
-        if !matches!(self.out.last().map(|c| c.style), Some(Style::Hero(_)) | None) {
+        if !matches!(
+            self.out.last().map(|c| c.style),
+            Some(Style::Hero(_)) | None
+        ) {
             self.y += 8.0;
         }
         let r = R::new(self.x + 8.0, self.y, self.cw - 16.0, 18.0);
@@ -653,7 +758,14 @@ impl Layout {
         self.first = true;
     }
     /// A row of the open group; extra controls are placed inside the returned rect.
-    fn row(&mut self, h: f32, label: &str, detail: String, style: Style, action: Option<Action>) -> R {
+    fn row(
+        &mut self,
+        h: f32,
+        label: &str,
+        detail: String,
+        style: Style,
+        action: Option<Action>,
+    ) -> R {
         let r = R::new(self.x, self.y, self.cw, h);
         let divider = !std::mem::replace(&mut self.first, false);
         let c = self.push(r, label, style, action);
@@ -663,7 +775,14 @@ impl Layout {
         r
     }
     /// A row that cycles or picks its value: label on the left, value with ⌃⌄ on the right.
-    fn choice(&mut self, h: f32, label: &str, detail: String, value: String, action: Option<Action>) -> R {
+    fn choice(
+        &mut self,
+        h: f32,
+        label: &str,
+        detail: String,
+        value: String,
+        action: Option<Action>,
+    ) -> R {
         let r = self.row(h, label, detail, Style::Choice, action);
         self.out.last_mut().unwrap().value = value;
         r
@@ -685,7 +804,13 @@ impl Layout {
         self.push(r, text, Style::Footer, None);
         self.y += lines * 15.0 + 12.0;
     }
-    fn fixed(&mut self, rect: R, label: &str, style: Style, action: Option<Action>) -> &mut Control {
+    fn fixed(
+        &mut self,
+        rect: R,
+        label: &str,
+        style: Style,
+        action: Option<Action>,
+    ) -> &mut Control {
         let c = self.push(rect, label, style, action);
         c.fixed = true;
         c
@@ -708,7 +833,16 @@ fn wallpaper_card(card: R, preview: &crate::wallpaper::Preview) -> WallpaperCard
     let height = (18.0 + mh + 20.0 + 16.0).max(176.0);
     let screen = R::new(card.x + 22.0, card.y + 20.0, mw - 8.0, mh);
     let ix = card.x + 18.0 + mw + 22.0;
-    WallpaperCardGeometry { height, screen, info: R::new(ix, card.y + 18.0, card.x + card.w - 18.0 - ix, height - 36.0) }
+    WallpaperCardGeometry {
+        height,
+        screen,
+        info: R::new(
+            ix,
+            card.y + 18.0,
+            card.x + card.w - 18.0 - ix,
+            height - 36.0,
+        ),
+    }
 }
 /// «3 ч 05 мин», «25 мин», «меньше минуты»
 /// «Обычная» для 1×, иначе множитель по-русски: «1,5×», «0,75×».
@@ -739,9 +873,14 @@ fn human_bytes(bytes: u64) -> String {
 
 /// "breeze_cursors" → "Breeze", "Breeze_Light" → "Breeze Light".
 fn theme_label(dir: &str) -> String {
-    let name = dir.trim_end_matches("_cursors").trim_end_matches("-cursors").replace(['_', '-'], " ");
+    let name = dir
+        .trim_end_matches("_cursors")
+        .trim_end_matches("-cursors")
+        .replace(['_', '-'], " ");
     let mut chars = name.chars();
-    chars.next().map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
+    chars
+        .next()
+        .map_or_else(String::new, |c| c.to_uppercase().chain(chars).collect())
 }
 
 fn page_color(page: Page) -> (tiny_skia::Color, tiny_skia::Color) {
@@ -758,7 +897,7 @@ fn page_color(page: Page) -> (tiny_skia::Color, tiny_skia::Color) {
         Page::Defaults => (rgba(150, 120, 255, 255), rgba(100, 70, 225, 255)),
         Page::Privacy => (rgba(48, 176, 199, 255), rgba(16, 114, 210, 255)),
         Page::Sound => (rgba(255, 130, 150, 255), rgba(220, 60, 100, 255)),
-        Page::Power => (rgba(90,165,220,255),rgba(45,95,175,255)),
+        Page::Power => (rgba(90, 165, 220, 255), rgba(45, 95, 175, 255)),
         Page::Notifications => (rgba(255, 92, 86, 255), rgba(236, 52, 62, 255)),
         Page::DateTime => (rgba(255, 105, 105, 255), rgba(225, 55, 70, 255)),
     }
@@ -780,7 +919,14 @@ fn draw_page_icon(pm: &mut PixmapMut, page: Page, x: f32, y: f32, size: f32) {
             // Right half filled: the classic light/dark appearance symbol.
             let mut half = tiny_skia::PathBuilder::new();
             half.move_to(cx, cy - 5.5 * k);
-            half.cubic_to(cx + 7.33 * k, cy - 5.5 * k, cx + 7.33 * k, cy + 5.5 * k, cx, cy + 5.5 * k);
+            half.cubic_to(
+                cx + 7.33 * k,
+                cy - 5.5 * k,
+                cx + 7.33 * k,
+                cy + 5.5 * k,
+                cx,
+                cy + 5.5 * k,
+            );
             half.close();
             if let Some(half) = half.finish() {
                 fill_path_gradient(pm, &half, cy - 6.0 * k, cy + 6.0 * k, white, white);
@@ -805,8 +951,24 @@ fn draw_page_icon(pm: &mut PixmapMut, page: Page, x: f32, y: f32, size: f32) {
         Page::Language => {
             let (cx, cy) = pt(10.0, 10.0);
             stroke_circle(pm, cx, cy, 6.2 * k, 1.2 * k, white);
-            stroke_line(pm, cx - 5.4 * k, cy - 2.3 * k, cx + 5.4 * k, cy - 2.3 * k, 0.95 * k, white);
-            stroke_line(pm, cx - 5.4 * k, cy + 2.3 * k, cx + 5.4 * k, cy + 2.3 * k, 0.95 * k, white);
+            stroke_line(
+                pm,
+                cx - 5.4 * k,
+                cy - 2.3 * k,
+                cx + 5.4 * k,
+                cy - 2.3 * k,
+                0.95 * k,
+                white,
+            );
+            stroke_line(
+                pm,
+                cx - 5.4 * k,
+                cy + 2.3 * k,
+                cx + 5.4 * k,
+                cy + 2.3 * k,
+                0.95 * k,
+                white,
+            );
             let mut b = tiny_skia::PathBuilder::new();
             b.move_to(cx, cy - 6.0 * k);
             b.quad_to(cx - 3.6 * k, cy, cx, cy + 6.0 * k);
@@ -817,8 +979,17 @@ fn draw_page_icon(pm: &mut PixmapMut, page: Page, x: f32, y: f32, size: f32) {
                 let mut paint = tiny_skia::Paint::default();
                 paint.set_color(white);
                 paint.anti_alias = true;
-                let stroke = tiny_skia::Stroke { width: 1.0 * k, ..Default::default() };
-                pm.stroke_path(&path, &paint, &stroke, tiny_skia::Transform::from_scale(s, s), None);
+                let stroke = tiny_skia::Stroke {
+                    width: 1.0 * k,
+                    ..Default::default()
+                };
+                pm.stroke_path(
+                    &path,
+                    &paint,
+                    &stroke,
+                    tiny_skia::Transform::from_scale(s, s),
+                    None,
+                );
             }
         }
         Page::Network => {
@@ -836,17 +1007,58 @@ fn draw_page_icon(pm: &mut PixmapMut, page: Page, x: f32, y: f32, size: f32) {
                 let mut paint = tiny_skia::Paint::default();
                 paint.set_color(white);
                 paint.anti_alias = true;
-                let stroke = tiny_skia::Stroke { width: 1.0 * k, ..Default::default() };
-                pm.stroke_path(&path, &paint, &stroke, tiny_skia::Transform::from_scale(s, s), None);
+                let stroke = tiny_skia::Stroke {
+                    width: 1.0 * k,
+                    ..Default::default()
+                };
+                pm.stroke_path(
+                    &path,
+                    &paint,
+                    &stroke,
+                    tiny_skia::Transform::from_scale(s, s),
+                    None,
+                );
             }
         }
         Page::Bluetooth => {
             let (cx, cy) = pt(10.0, 10.0);
             stroke_line(pm, cx, cy - 5.8 * k, cx, cy + 5.8 * k, 1.3 * k, white);
-            stroke_line(pm, cx, cy - 5.8 * k, cx + 3.8 * k, cy - 2.6 * k, 1.25 * k, white);
-            stroke_line(pm, cx + 3.8 * k, cy - 2.6 * k, cx - 3.6 * k, cy + 2.8 * k, 1.25 * k, white);
-            stroke_line(pm, cx, cy + 5.8 * k, cx + 3.8 * k, cy + 2.6 * k, 1.25 * k, white);
-            stroke_line(pm, cx + 3.8 * k, cy + 2.6 * k, cx - 3.6 * k, cy - 2.8 * k, 1.25 * k, white);
+            stroke_line(
+                pm,
+                cx,
+                cy - 5.8 * k,
+                cx + 3.8 * k,
+                cy - 2.6 * k,
+                1.25 * k,
+                white,
+            );
+            stroke_line(
+                pm,
+                cx + 3.8 * k,
+                cy - 2.6 * k,
+                cx - 3.6 * k,
+                cy + 2.8 * k,
+                1.25 * k,
+                white,
+            );
+            stroke_line(
+                pm,
+                cx,
+                cy + 5.8 * k,
+                cx + 3.8 * k,
+                cy + 2.6 * k,
+                1.25 * k,
+                white,
+            );
+            stroke_line(
+                pm,
+                cx + 3.8 * k,
+                cy + 2.6 * k,
+                cx - 3.6 * k,
+                cy - 2.8 * k,
+                1.25 * k,
+                white,
+            );
         }
         Page::Keyboard => {
             let (x0, y0) = pt(3.0, 6.0);
@@ -863,7 +1075,15 @@ fn draw_page_icon(pm: &mut PixmapMut, page: Page, x: f32, y: f32, size: f32) {
         Page::Pointer => {
             // Arrow cursor
             let mut b = tiny_skia::PathBuilder::new();
-            let pts = [(6.5, 3.5), (6.5, 15.0), (9.3, 12.4), (11.3, 16.6), (13.0, 15.8), (11.0, 11.7), (14.8, 11.7)];
+            let pts = [
+                (6.5, 3.5),
+                (6.5, 15.0),
+                (9.3, 12.4),
+                (11.3, 16.6),
+                (13.0, 15.8),
+                (11.0, 11.7),
+                (14.8, 11.7),
+            ];
             let (sx, sy) = pt(pts[0].0, pts[0].1);
             b.move_to(sx, sy);
             for &(px, py) in &pts[1..] {
@@ -883,21 +1103,31 @@ fn draw_page_icon(pm: &mut PixmapMut, page: Page, x: f32, y: f32, size: f32) {
         }
         Page::Sound => {
             let (mx, my) = pt(7.0, 3.0);
-            stroke_rounded_rect(pm, mx, my, 6.0*k, 9.0*k, 3.0*k, 1.4*k, white);
+            stroke_rounded_rect(pm, mx, my, 6.0 * k, 9.0 * k, 3.0 * k, 1.4 * k, white);
             let (cx, cy) = pt(10.0, 10.0);
-            stroke_circle(pm, cx, cy, 5.0*k, 1.2*k, white);
+            stroke_circle(pm, cx, cy, 5.0 * k, 1.2 * k, white);
             // Cover the upper half of the outer ring with the tile gradient.
-            if let Some(path) = rounded_rect_path(x+3.5*k, y+3.0*k, 13.0*k, 6.0*k, 0.0) {
-                fill_path_gradient(pm, &path, y, y+size, top, bottom);
+            if let Some(path) = rounded_rect_path(x + 3.5 * k, y + 3.0 * k, 13.0 * k, 6.0 * k, 0.0)
+            {
+                fill_path_gradient(pm, &path, y, y + size, top, bottom);
             }
-            stroke_rounded_rect(pm, mx, my, 6.0*k, 9.0*k, 3.0*k, 1.4*k, white);
-            stroke_line(pm, cx, cy+5.0*k, cx, cy+8.0*k, 1.3*k, white);
-            stroke_line(pm, cx-3.0*k, cy+8.0*k, cx+3.0*k, cy+8.0*k, 1.3*k, white);
+            stroke_rounded_rect(pm, mx, my, 6.0 * k, 9.0 * k, 3.0 * k, 1.4 * k, white);
+            stroke_line(pm, cx, cy + 5.0 * k, cx, cy + 8.0 * k, 1.3 * k, white);
+            stroke_line(
+                pm,
+                cx - 3.0 * k,
+                cy + 8.0 * k,
+                cx + 3.0 * k,
+                cy + 8.0 * k,
+                1.3 * k,
+                white,
+            );
         }
         Page::Power => {
-            let (x0,y0)=pt(4.0,9.0);
-            stroke_rounded_rect(pm,x0,y0,12.0*k,9.0*k,2.0*k,1.3*k,white);
-            let (cx,cy)=pt(10.0,7.5);stroke_circle(pm,cx,cy,3.5*k,1.3*k,white);
+            let (x0, y0) = pt(4.0, 9.0);
+            stroke_rounded_rect(pm, x0, y0, 12.0 * k, 9.0 * k, 2.0 * k, 1.3 * k, white);
+            let (cx, cy) = pt(10.0, 7.5);
+            stroke_circle(pm, cx, cy, 3.5 * k, 1.3 * k, white);
         }
         Page::Notifications => {
             // Bell: dome, rim and clapper
@@ -961,8 +1191,17 @@ fn draw_page_icon(pm: &mut PixmapMut, page: Page, x: f32, y: f32, size: f32) {
                 let mut paint = tiny_skia::Paint::default();
                 paint.set_color(white);
                 paint.anti_alias = true;
-                let stroke = tiny_skia::Stroke { width: 1.25 * k, ..Default::default() };
-                pm.stroke_path(&path, &paint, &stroke, tiny_skia::Transform::from_scale(s, s), None);
+                let stroke = tiny_skia::Stroke {
+                    width: 1.25 * k,
+                    ..Default::default()
+                };
+                pm.stroke_path(
+                    &path,
+                    &paint,
+                    &stroke,
+                    tiny_skia::Transform::from_scale(s, s),
+                    None,
+                );
             }
             let (p1x, p1y) = pt(7.8, 10.2);
             let (p2x, p2y) = pt(9.5, 11.9);
@@ -998,9 +1237,30 @@ fn draw_switch(pm: &mut PixmapMut, x: f32, y: f32, on: bool, disabled: bool) {
         rgba(0, 0, 0, if hc { 56 } else { 30 })
     };
     let track = if on { p.accent } else { off };
-    fill_rounded_rect(pm, x, y, tw, th, th / 2.0, if disabled { with_alpha(track, 0.45) } else { track });
+    fill_rounded_rect(
+        pm,
+        x,
+        y,
+        tw,
+        th,
+        th / 2.0,
+        if disabled {
+            with_alpha(track, 0.45)
+        } else {
+            track
+        },
+    );
     if hc && !on {
-        stroke_rounded_rect(pm, x + 0.5, y + 0.5, tw - 1.0, th - 1.0, th / 2.0, 1.0, p.separator);
+        stroke_rounded_rect(
+            pm,
+            x + 0.5,
+            y + 0.5,
+            tw - 1.0,
+            th - 1.0,
+            th / 2.0,
+            1.0,
+            p.separator,
+        );
     }
     let kx = if on { x + tw - 12.0 } else { x + 12.0 };
     fill_circle(pm, kx, y + 12.5, 10.0, rgba(0, 0, 0, 22));
@@ -1038,14 +1298,303 @@ fn app_matches(app: &crate::system_preferences::DesktopApp, query: &str) -> bool
         || app.id.to_lowercase().contains(query)
         || app.exec.to_lowercase().contains(query)
 }
+/// Project logical output coordinates with one scale, including negative origins.
+fn display_map(canvas: R, rects: &[crate::monitors::Rect]) -> impl Iterator<Item = R> + '_ {
+    let left = rects.iter().map(|r| r.x).min().unwrap_or(0);
+    let top = rects.iter().map(|r| r.y).min().unwrap_or(0);
+    let right = rects.iter().map(|r| r.x + r.w).max().unwrap_or(left);
+    let bottom = rects.iter().map(|r| r.y + r.h).max().unwrap_or(top);
+    let (width, height) = ((right - left).max(1) as f32, (bottom - top).max(1) as f32);
+    let scale = ((canvas.w - 24.0) / width).min((canvas.h - 24.0) / height);
+    let x = canvas.x + (canvas.w - width * scale) / 2.0;
+    let y = canvas.y + (canvas.h - height * scale) / 2.0;
+    rects.iter().map(move |r| {
+        R::new(
+            x + (r.x - left) as f32 * scale,
+            y + (r.y - top) as f32 * scale,
+            r.w as f32 * scale,
+            r.h as f32 * scale,
+        )
+    })
+}
+
 impl Panel {
+    pub fn reconcile_displays(&mut self, displays: &[crate::monitors::DisplayPreview]) {
+        if self
+            .selected_display
+            .as_ref()
+            .is_some_and(|name| !displays.iter().any(|d| d.name == *name))
+        {
+            self.selected_display = None;
+            if self.page == Page::Displays {
+                self.scroll = 0.0;
+            }
+        }
+    }
+
+    fn display_controls(&self, l: &mut Layout, c: &Context<'_>) {
+        use crate::monitors::{
+            can_set_enabled, position_on_side, selected_preview, Change, PositionError, Rotation,
+            Side,
+        };
+        let Some(selected) = selected_preview(&c.monitors, self.selected_display.as_deref()) else {
+            l.footer("Нет подключённых дисплеев");
+            return;
+        };
+        let active: Vec<_> = c.monitors.iter().filter(|d| d.rect.is_some()).collect();
+        let rects: Vec<_> = active.iter().filter_map(|d| d.rect).collect();
+        let mut names: Vec<_> = c.monitors.iter().map(|d| d.name.as_str()).collect();
+        names.sort_unstable();
+        let number = |name| names.binary_search(&name).unwrap() + 1;
+        let display_style = |d: &crate::monitors::DisplayPreview, number| Style::Display {
+            active: d.rect.is_some(),
+            selected: d.name == selected.name,
+            primary: d.primary,
+            number,
+        };
+        if !active.is_empty() {
+            if active.len() > 1 {
+                l.header("Расположение");
+            }
+            let canvas = R::new(l.x, l.y, l.cw, 152.0);
+            l.push(canvas, "", Style::Group, None);
+            for (d, tile) in active.iter().zip(display_map(canvas, &rects)) {
+                l.push(
+                    tile,
+                    &d.name,
+                    display_style(d, (active.len() > 1).then(|| number(d.name.as_str()))),
+                    Some(Action::SelectDisplay(d.name.clone())),
+                )
+                .detail = if !d.requested {
+                    "Временно включён"
+                } else if d.primary {
+                    "Основной"
+                } else {
+                    "Дополнительный"
+                }
+                .into();
+            }
+            l.y += canvas.h + 12.0;
+            if active.len() > 1 {
+                let longest = active
+                    .iter()
+                    .map(|d| d.name.chars().count())
+                    .max()
+                    .unwrap_or(0);
+                let columns =
+                    ((l.cw / (longest as f32 * 7.0 + 34.0).max(128.0)) as usize).clamp(1, 3);
+                let width = l.cw / columns as f32;
+                for row in active.chunks(columns) {
+                    for (i, d) in row.iter().enumerate() {
+                        l.push(
+                            R::new(l.x + i as f32 * width, l.y, width, 27.0),
+                            &d.name,
+                            Style::DisplayLegend {
+                                number: number(d.name.as_str()),
+                                selected: d.name == selected.name,
+                                primary: d.primary,
+                            },
+                            None,
+                        )
+                        .detail = if d.primary {
+                            "Основной".into()
+                        } else {
+                            String::new()
+                        };
+                    }
+                    l.y += 27.0;
+                }
+                l.y += 4.0;
+            }
+        }
+
+        if let (Some(primary), Some(index)) = (
+            active.iter().position(|d| d.primary),
+            active
+                .iter()
+                .position(|d| d.name == selected.name && !d.primary),
+        ) {
+            let current = Side::relative_to(rects[index], rects[primary]);
+            l.begin();
+            let r = l.row(
+                70.0,
+                "Относительно основного дисплея",
+                String::new(),
+                Style::Row,
+                None,
+            );
+            let track = R::new(r.x + 14.0, r.y + 34.0, r.w - 28.0, 28.0);
+            l.push(track, "", Style::Track, None);
+            let width = track.w / Side::ALL.len() as f32;
+            let mut occupied = Vec::new();
+            let mut disconnected = Vec::new();
+            let mut moves_neighbor = false;
+            for (i, side) in Side::ALL.into_iter().enumerate() {
+                let selected = current == Some(side);
+                let position = (!selected).then(|| position_on_side(&rects, index, primary, side));
+                match &position {
+                    Some(Err(PositionError::Occupied)) => occupied.push(side.label()),
+                    Some(Err(PositionError::Disconnected)) => disconnected.push(side.label()),
+                    Some(Ok(arranged)) => {
+                        moves_neighbor |= arranged
+                            .iter()
+                            .zip(&rects)
+                            .enumerate()
+                            .any(|(i, (after, before))| i != index && after != before)
+                    }
+                    None => {}
+                }
+                l.push(
+                    R::new(track.x + i as f32 * width, track.y, width, track.h),
+                    side.label(),
+                    Style::DisplaySide { side, selected },
+                    (!self.confirming && matches!(position, Some(Ok(_))))
+                        .then(|| Action::PositionMonitor(active[index].name.clone(), side)),
+                );
+            }
+            l.end();
+            if !occupied.is_empty() {
+                l.footer(&format!("Занято: {}", occupied.join(" · ")));
+            }
+            if !disconnected.is_empty() {
+                l.footer(&format!(
+                    "Прервёт доступ к другому дисплею: {}",
+                    disconnected.join(" · ")
+                ));
+            }
+            if moves_neighbor {
+                l.footer("Соседние дисплеи могут сдвинуться, чтобы сохранить общий край.");
+            }
+        }
+
+        let inactive: Vec<_> = c.monitors.iter().filter(|d| d.rect.is_none()).collect();
+        if !inactive.is_empty() {
+            l.header("Неактивные дисплеи");
+            let columns = ((l.cw / 128.0).floor() as usize).clamp(1, 3);
+            let width = (l.cw - 8.0 * (columns - 1) as f32) / columns as f32;
+            for row in inactive.chunks(columns) {
+                for (column, d) in row.iter().enumerate() {
+                    let tile = R::new(l.x + column as f32 * (width + 8.0), l.y, width, 54.0);
+                    l.push(
+                        tile,
+                        &d.name,
+                        display_style(d, None),
+                        Some(Action::SelectDisplay(d.name.clone())),
+                    )
+                    .detail = if d.requested {
+                        "Не активирован"
+                    } else {
+                        "Выключен"
+                    }
+                    .into();
+                }
+                l.y += 62.0;
+            }
+        }
+
+        l.header(&selected.name);
+        l.begin();
+        let enabled = selected.rect.is_some();
+        let configurable = c.direct || c.virtual_displays;
+        let editable = configurable && !self.confirming;
+        let active_count = active.len();
+        let temporary = enabled && !selected.requested;
+        let enable = !enabled || temporary;
+        let may_toggle = can_set_enabled(enabled, active_count, enable);
+        let detail = if temporary {
+            "Дисплей включён временно".into()
+        } else if enabled && !may_toggle && configurable {
+            "Последний активный дисплей".into()
+        } else {
+            selected
+                .mode
+                .map_or_else(|| "Нет доступных режимов".into(), Mode::label)
+        };
+        l.row(
+            48.0,
+            if temporary {
+                "Оставить включённым"
+            } else {
+                "Использовать дисплей"
+            },
+            detail,
+            Style::Toggle(enabled && !temporary),
+            (editable && may_toggle && selected.mode.is_some())
+                .then(|| Action::OutputChange(Change::SetEnabled(selected.name.clone(), enable))),
+        );
+        let narrow = l.cw < 270.0;
+        let r = l.row(
+            if narrow { 70.0 } else { 46.0 },
+            "Поворот",
+            String::new(),
+            Style::Row,
+            None,
+        );
+        let track = if narrow {
+            R::new(r.x + 14.0, r.y + 34.0, r.w - 28.0, 28.0)
+        } else {
+            R::new(r.x + r.w - 14.0 - 160.0, r.y + 9.0, 160.0, 28.0)
+        };
+        l.push(track, "", Style::Track, None);
+        let segment_width = track.w / Rotation::ALL.len() as f32;
+        for (i, (rotation, label)) in Rotation::ALL.into_iter().zip(Rotation::LABELS).enumerate() {
+            l.push(
+                R::new(
+                    track.x + i as f32 * segment_width,
+                    track.y,
+                    segment_width,
+                    track.h,
+                ),
+                label,
+                Style::Segment(selected.rotation == rotation),
+                (editable && rotation != selected.rotation)
+                    .then(|| Action::OutputChange(Change::Rotate(selected.name.clone(), rotation))),
+            );
+        }
+        l.end();
+        if enabled && !selected.primary && active_count > 1 {
+            let width = l.cw.min(160.0);
+            l.push(
+                R::new(l.x + l.cw - width, l.y, width, 28.0),
+                "Сделать основным",
+                Style::Push(false),
+                (!self.confirming).then(|| Action::PrimaryMonitor(selected.name.clone())),
+            );
+            l.y += 40.0;
+        }
+        if c.virtual_displays {
+            let plugged = c
+                .monitors
+                .iter()
+                .any(|d| d.name == crate::monitors::VIRTUAL_HOTPLUG);
+            let label = if plugged {
+                "Отсоединить Virtual-3"
+            } else {
+                "Подключить Virtual-3"
+            };
+            l.push(
+                R::new(l.x, l.y, l.cw.min(180.0), 28.0),
+                label,
+                Style::Push(false),
+                Some(Action::OutputChange(Change::VirtualHotplug)),
+            );
+            l.y += 40.0;
+        }
+    }
+
     pub fn editing(&self) -> bool {
         (self.page == Page::DateTime && (self.time_editing || self.zone_picker))
             || (self.page == Page::Network && self.wifi_target.is_some())
             || (self.page == Page::Defaults && self.autostart_picker)
             || (self.page == Page::Privacy && self.privacy_picker)
     }
-    pub fn edit_key(&mut self, sym: u32, ch: Option<char>, ctrl: bool, shift: bool) -> Option<Action> {
+    pub fn edit_key(
+        &mut self,
+        sym: u32,
+        ch: Option<char>,
+        ctrl: bool,
+        shift: bool,
+    ) -> Option<Action> {
         use smithay::input::keyboard::keysyms;
         if self.page == Page::Network && self.wifi_target.is_some() {
             if sym == keysyms::KEY_Escape {
@@ -1119,7 +1668,11 @@ impl Panel {
         } else {
             &mut self.time_input
         };
-        let utf8 = ch.filter(|c| !c.is_control() && (query || c.is_ascii_digit() || matches!(c, '-' | ':' | ' '))).map(|c| c.to_string());
+        let utf8 = ch
+            .filter(|c| {
+                !c.is_control() && (query || c.is_ascii_digit() || matches!(c, '-' | ':' | ' '))
+            })
+            .map(|c| c.to_string());
         *text = std::mem::take(text).with_limit(if query { 64 } else { 16 });
         let edit = text.key(sym, utf8.as_deref(), ctrl, shift);
         if query && edit == feather_ui::input::Edit::Changed {
@@ -1128,9 +1681,13 @@ impl Panel {
         None
     }
     fn controls(&self, w: f32, h: f32, c: &Context<'_>) -> Vec<Control> {
-        let side = side_width(w);
+        let side = side_width(w, self.page);
         let x = side + 20.0;
-        let cw = (w - x - 20.0).max(200.0);
+        let cw = (w - x - 20.0).max(if self.page == Page::Displays {
+            128.0
+        } else {
+            200.0
+        });
         let mut l = Layout {
             x,
             cw,
@@ -1144,7 +1701,11 @@ impl Panel {
             for &page in group {
                 l.fixed(
                     R::new(15.0, y, side - 30.0, 30.0),
-                    if page==Page::Power {"Блокировка и питание"}else{page.title()},
+                    if page == Page::Power {
+                        "Блокировка и питание"
+                    } else {
+                        page.title()
+                    },
                     Style::Sidebar(page, self.page == page),
                     Some(Action::Page(page)),
                 );
@@ -1153,7 +1714,8 @@ impl Panel {
             y += 8.0;
         }
         // Right-side control of a row, vertically centred.
-        let right = |r: R, w: f32, h: f32| R::new(r.x + r.w - 14.0 - w, r.y + (r.h - h) / 2.0, w, h);
+        let right =
+            |r: R, w: f32, h: f32| R::new(r.x + r.w - 14.0 - w, r.y + (r.h - h) / 2.0, w, h);
         let kb = !self.keyboard_busy;
         match self.page {
             Page::Network => {
@@ -1183,7 +1745,9 @@ impl Panel {
                         "Wi‑Fi",
                         status,
                         Style::Toggle(c.wifi.enabled),
-                        c.wifi.hardware.then_some(Action::Network(Net::Wifi(!c.wifi.enabled))),
+                        c.wifi
+                            .hardware
+                            .then_some(Action::Network(Net::Wifi(!c.wifi.enabled))),
                     );
                     if c.wifi.enabled && c.wifi.hardware {
                         l.row(
@@ -1201,10 +1765,13 @@ impl Panel {
                             } else {
                                 "Доступна"
                             };
-                            let detail = format!("{state} · {} · {} %", n.security.label(), n.strength);
+                            let detail =
+                                format!("{state} · {} · {} %", n.security.label(), n.strength);
                             let action = if n.active {
                                 Some(Action::Network(Net::Disconnect(n.device.clone())))
-                            } else if n.saved.is_some() || matches!(n.security, Security::Open | Security::Owe) {
+                            } else if n.saved.is_some()
+                                || matches!(n.security, Security::Open | Security::Owe)
+                            {
                                 Some(Action::Network(Net::Connect {
                                     network: n.clone(),
                                     password: None,
@@ -1215,7 +1782,16 @@ impl Panel {
                                 Some(Action::OpenConnectionEditor)
                             };
                             let r = l.row(52.0, &n.label, detail, Style::Row, None);
-                            l.push(right(r, 112.0, 26.0), if n.active { "Отключить" } else { "Подключить" }, Style::Push(false), action);
+                            l.push(
+                                right(r, 112.0, 26.0),
+                                if n.active {
+                                    "Отключить"
+                                } else {
+                                    "Подключить"
+                                },
+                                Style::Push(false),
+                                action,
+                            );
                         }
                     }
                     l.end();
@@ -1236,7 +1812,11 @@ impl Panel {
                         } else {
                             "Вне зоны действия"
                         };
-                        let auto = if s.autoconnect { "Автоподключение" } else { "Вручную" };
+                        let auto = if s.autoconnect {
+                            "Автоподключение"
+                        } else {
+                            "Вручную"
+                        };
                         let detail = format!("{state} · {} · {auto}", s.security.label());
                         let r = l.row(54.0, &s.label, detail, Style::Row, None);
                         let forget = right(r, 100.0, 26.0);
@@ -1293,7 +1873,16 @@ impl Panel {
                         let on = e.active || e.connecting;
                         let r = l.row(52.0, &e.label, detail, Style::Row, None);
                         if action.is_some() {
-                            l.push(right(r, 112.0, 26.0), if on { "Отключить" } else { "Подключить" }, Style::Push(false), action);
+                            l.push(
+                                right(r, 112.0, 26.0),
+                                if on {
+                                    "Отключить"
+                                } else {
+                                    "Подключить"
+                                },
+                                Style::Push(false),
+                                action,
+                            );
                         } else {
                             l.out.last_mut().unwrap().value = "Нет сигнала".into();
                         }
@@ -1351,8 +1940,13 @@ impl Panel {
                         Style::Scrim(true),
                         Some(Action::WifiPasswordCancel),
                     );
-                    l.fixed(sheet, &format!("Пароль для «{}»", net.label), Style::Sheet, None).detail =
-                        net.security.label().into();
+                    l.fixed(
+                        sheet,
+                        &format!("Пароль для «{}»", net.label),
+                        Style::Sheet,
+                        None,
+                    )
+                    .detail = net.security.label().into();
                     l.fixed(
                         R::new(sheet.x + 20.0, sheet.y + 52.0, sw - 40.0, 28.0),
                         "Введите пароль сети Wi‑Fi",
@@ -1442,7 +2036,8 @@ impl Panel {
                         } else {
                             l.begin();
                             for d in my_devices {
-                                let busy = c.bluetooth.connecting.as_deref() == Some(d.path.as_str());
+                                let busy =
+                                    c.bluetooth.connecting.as_deref() == Some(d.path.as_str());
                                 let state = if d.connected {
                                     "Подключено"
                                 } else if busy {
@@ -1502,7 +2097,8 @@ impl Panel {
                         } else {
                             l.begin();
                             for d in other_devices {
-                                let busy = c.bluetooth.connecting.as_deref() == Some(d.path.as_str());
+                                let busy =
+                                    c.bluetooth.connecting.as_deref() == Some(d.path.as_str());
                                 let detail = if busy {
                                     format!("{} · Сопряжение и подключение…", d.kind_label())
                                 } else {
@@ -1511,7 +2107,11 @@ impl Panel {
                                 let r = l.row(52.0, &d.name, detail, Style::Row, None);
                                 l.push(
                                     right(r, 112.0, 26.0),
-                                    if busy { "Отменить" } else { "Подключить" },
+                                    if busy {
+                                        "Отменить"
+                                    } else {
+                                        "Подключить"
+                                    },
                                     Style::Push(false),
                                     Some(Action::Bluetooth(if busy {
                                         Bt::DisconnectBluetooth(d.path.clone())
@@ -1546,54 +2146,181 @@ impl Panel {
                 l.hero(Page::Sound);
                 l.header("Сигналы и звуки интерфейса");
                 l.begin();
-                l.row(52.0,"Звуки предупреждений","Системный сигнал и запросы программ".into(),Style::Toggle(c.sounds.alerts),Some(Action::AlertSounds));
-                l.choice(48.0,"Сигнал предупреждения",String::new(),c.sounds.tone.label().into(),Some(Action::ChoiceMenu(Some(Choice::AlertTone))));
-                let r=l.row(82.0,"Громкость сигналов",format!("{} % от громкости устройства",c.sounds.volume),Style::Row,None);
-                for (i,volume) in [0,25,50,75,100].into_iter().enumerate() {
-                    let width=(r.w-28.0)/5.0;
-                    l.push(R::new(r.x+14.0+i as f32*width,r.y+48.0,width,26.0),&format!("{volume} %"),Style::Segment(c.sounds.volume==volume),Some(Action::AlertVolume(volume)));
+                l.row(
+                    52.0,
+                    "Звуки предупреждений",
+                    "Системный сигнал и запросы программ".into(),
+                    Style::Toggle(c.sounds.alerts),
+                    Some(Action::AlertSounds),
+                );
+                l.choice(
+                    48.0,
+                    "Сигнал предупреждения",
+                    String::new(),
+                    c.sounds.tone.label().into(),
+                    Some(Action::ChoiceMenu(Some(Choice::AlertTone))),
+                );
+                let r = l.row(
+                    82.0,
+                    "Громкость сигналов",
+                    format!("{} % от громкости устройства", c.sounds.volume),
+                    Style::Row,
+                    None,
+                );
+                for (i, volume) in [0, 25, 50, 75, 100].into_iter().enumerate() {
+                    let width = (r.w - 28.0) / 5.0;
+                    l.push(
+                        R::new(r.x + 14.0 + i as f32 * width, r.y + 48.0, width, 26.0),
+                        &format!("{volume} %"),
+                        Style::Segment(c.sounds.volume == volume),
+                        Some(Action::AlertVolume(volume)),
+                    );
                 }
-                let r=l.row(44.0,"Прослушать сигнал",String::new(),Style::Row,None);
-                l.push(right(r,112.0,26.0),"Прослушать",Style::Push(false),Some(Action::PreviewAlert));
-                l.row(52.0,"Звуки интерфейса","Короткий звук после снимка экрана".into(),Style::Toggle(c.sounds.interface),Some(Action::InterfaceSounds));
-                l.row(52.0,"Звук при изменении громкости","Отклик клавиш громкости, кроме выключенного звука".into(),Style::Toggle(c.sounds.volume_feedback),Some(Action::VolumeFeedback));
-                l.row(52.0,"Звук уведомлений","Короткий сигнал при появлении баннера".into(),Style::Toggle(c.notify_sounds),Some(Action::NotifySounds));
+                let r = l.row(44.0, "Прослушать сигнал", String::new(), Style::Row, None);
+                l.push(
+                    right(r, 112.0, 26.0),
+                    "Прослушать",
+                    Style::Push(false),
+                    Some(Action::PreviewAlert),
+                );
+                l.row(
+                    52.0,
+                    "Звуки интерфейса",
+                    "Короткий звук после снимка экрана".into(),
+                    Style::Toggle(c.sounds.interface),
+                    Some(Action::InterfaceSounds),
+                );
+                l.row(
+                    52.0,
+                    "Звук при изменении громкости",
+                    "Отклик клавиш громкости, кроме выключенного звука".into(),
+                    Style::Toggle(c.sounds.volume_feedback),
+                    Some(Action::VolumeFeedback),
+                );
+                l.row(
+                    52.0,
+                    "Звук уведомлений",
+                    "Короткий сигнал при появлении баннера".into(),
+                    Style::Toggle(c.notify_sounds),
+                    Some(Action::NotifySounds),
+                );
                 l.end();
                 l.footer("«Не беспокоить» отключает автоматические сигналы. Прослушивание доступно при выключенных предупреждениях; уведомления настраиваются отдельно.");
                 for input in [true, false] {
-                    l.header(if input { "Микрофон" } else { "Вывод звука" });
+                    l.header(if input {
+                        "Микрофон"
+                    } else {
+                        "Вывод звука"
+                    });
                     let audio = &c.audio;
                     let (devices, default, current, error) = if input {
-                        (&audio.sources, &audio.default_source, audio.current_source(), &audio.input_error)
-                    } else { (&audio.sinks, &audio.default, audio.current(), &audio.error) };
-                    if let Some(error) = error { l.footer(error); }
+                        (
+                            &audio.sources,
+                            &audio.default_source,
+                            audio.current_source(),
+                            &audio.input_error,
+                        )
+                    } else {
+                        (&audio.sinks, &audio.default, audio.current(), &audio.error)
+                    };
+                    if let Some(error) = error {
+                        l.footer(error);
+                    }
                     if devices.is_empty() {
-                        l.footer(if input { "Микрофоны не найдены. Подключите устройство записи." } else { "Устройства вывода не найдены." });
+                        l.footer(if input {
+                            "Микрофоны не найдены. Подключите устройство записи."
+                        } else {
+                            "Устройства вывода не найдены."
+                        });
                     } else {
                         l.begin();
                         for device in devices {
                             let selected = device.name == *default;
-                            let detail = if device.unplugged { "Разъём не подключён" } else { "" };
-                            l.row(if device.unplugged { 52.0 } else { 44.0 }, &device.label, detail.into(), Style::Check(selected),
-                                Some(Action::Audio(if input { Audio::Input(device.name.clone()) } else { Audio::Output(device.name.clone()) })));
+                            let detail = if device.unplugged {
+                                "Разъём не подключён"
+                            } else {
+                                ""
+                            };
+                            l.row(
+                                if device.unplugged { 52.0 } else { 44.0 },
+                                &device.label,
+                                detail.into(),
+                                Style::Check(selected),
+                                Some(Action::Audio(if input {
+                                    Audio::Input(device.name.clone())
+                                } else {
+                                    Audio::Output(device.name.clone())
+                                })),
+                            );
                         }
                         l.end();
                         if let Some(device) = current {
                             l.begin();
-                            let r = l.row(94.0, if input { "Уровень записи" } else { "Громкость" },
-                                format!("{} %", (self.audio_volume(device, input)*100.0).round() as u32), Style::Row, None);
-                            l.push(R::new(r.x+14.0, r.y+55.0, r.w-28.0, 26.0), "", Style::Volume(self.audio_volume(device, input).clamp(0.0, 1.0)),
-                                Some(Action::Audio(if input { Audio::InputVolume { source: device.name.clone(), value: 0.0 } }
-                                    else { Audio::Volume { sink: device.name.clone(), value: 0.0 } })));
-                            l.row(48.0, if input { "Выключить микрофон" } else { "Выключить звук" }, String::new(), Style::Toggle(device.muted),
-                                Some(Action::Audio(if input { Audio::InputMute { source: device.name.clone(), muted: !device.muted } }
-                                    else { Audio::Mute { sink: device.name.clone(), muted: !device.muted } })));
+                            let r = l.row(
+                                94.0,
+                                if input {
+                                    "Уровень записи"
+                                } else {
+                                    "Громкость"
+                                },
+                                format!(
+                                    "{} %",
+                                    (self.audio_volume(device, input) * 100.0).round() as u32
+                                ),
+                                Style::Row,
+                                None,
+                            );
+                            l.push(
+                                R::new(r.x + 14.0, r.y + 55.0, r.w - 28.0, 26.0),
+                                "",
+                                Style::Volume(self.audio_volume(device, input).clamp(0.0, 1.0)),
+                                Some(Action::Audio(if input {
+                                    Audio::InputVolume {
+                                        source: device.name.clone(),
+                                        value: 0.0,
+                                    }
+                                } else {
+                                    Audio::Volume {
+                                        sink: device.name.clone(),
+                                        value: 0.0,
+                                    }
+                                })),
+                            );
+                            l.row(
+                                48.0,
+                                if input {
+                                    "Выключить микрофон"
+                                } else {
+                                    "Выключить звук"
+                                },
+                                String::new(),
+                                Style::Toggle(device.muted),
+                                Some(Action::Audio(if input {
+                                    Audio::InputMute {
+                                        source: device.name.clone(),
+                                        muted: !device.muted,
+                                    }
+                                } else {
+                                    Audio::Mute {
+                                        sink: device.name.clone(),
+                                        muted: !device.muted,
+                                    }
+                                })),
+                            );
                             l.end();
-                        } else { l.footer("Устройство по умолчанию недоступно. Выберите устройство из списка."); }
+                        } else {
+                            l.footer("Устройство по умолчанию недоступно. Выберите устройство из списка.");
+                        }
                     }
                 }
                 l.begin();
-                l.row(52.0, "Переключаться на наушники", "Bluetooth и гарнитуры сразу после подключения".into(), Style::Toggle(c.sounds.auto_headphones), Some(Action::AutoHeadphones));
+                l.row(
+                    52.0,
+                    "Переключаться на наушники",
+                    "Bluetooth и гарнитуры сразу после подключения".into(),
+                    Style::Toggle(c.sounds.auto_headphones),
+                    Some(Action::AutoHeadphones),
+                );
                 l.end();
                 l.header("Громкость программ");
                 if c.audio.streams.is_empty() {
@@ -1633,7 +2360,10 @@ impl Panel {
                                 .audio
                                 .sinks
                                 .iter()
-                                .find(|s| (!stream.sink_name.is_empty() && s.name == stream.sink_name) || s.index == stream.sink_index)
+                                .find(|s| {
+                                    (!stream.sink_name.is_empty() && s.name == stream.sink_name)
+                                        || s.index == stream.sink_index
+                                })
                                 .or_else(|| c.audio.current())
                                 .map_or_else(|| "По умолчанию".into(), |s| s.label.clone());
                             l.choice(
@@ -1649,7 +2379,13 @@ impl Panel {
                 }
                 l.footer("Уровень записи задаёт усиление микрофона. Изменение уровня сохраняет баланс каналов.");
                 l.begin();
-                l.row(48.0, "Обновить устройства", String::new(), Style::Row, Some(Action::Audio(Audio::RefreshAudio)));
+                l.row(
+                    48.0,
+                    "Обновить устройства",
+                    String::new(),
+                    Style::Row,
+                    Some(Action::Audio(Audio::RefreshAudio)),
+                );
                 l.end();
             }
             Page::Power => {
@@ -1660,12 +2396,28 @@ impl Panel {
                     l.end();
                 }
                 l.begin();
-                l.row(52.0,"Заблокировать сейчас","Super + L · пароль учётной записи".into(),Style::Row,Some(Action::LockNow));
+                l.row(
+                    52.0,
+                    "Заблокировать сейчас",
+                    "Super + L · пароль учётной записи".into(),
+                    Style::Row,
+                    Some(Action::LockNow),
+                );
                 l.end();
                 l.header("При отсутствии активности");
                 l.begin();
-                for (index,title,value) in [(0,"Блокировать экран",c.power.lock),(1,"Выключать экран",c.power.blank),(2,"Переводить компьютер в сон",c.power.suspend)] {
-                    l.choice(48.0,title,String::new(),crate::power::Preferences::label(value),Some(Action::ChoiceMenu(Some(Choice::Idle(index)))));
+                for (index, title, value) in [
+                    (0, "Блокировать экран", c.power.lock),
+                    (1, "Выключать экран", c.power.blank),
+                    (2, "Переводить компьютер в сон", c.power.suspend),
+                ] {
+                    l.choice(
+                        48.0,
+                        title,
+                        String::new(),
+                        crate::power::Preferences::label(value),
+                        Some(Action::ChoiceMenu(Some(Choice::Idle(index)))),
+                    );
                 }
                 l.end();
                 l.footer("Выключение экрана и сон всегда требуют пароль при возвращении.");
@@ -1684,14 +2436,48 @@ impl Panel {
             Page::Notifications => {
                 l.hero(Page::Notifications);
                 l.begin();
-                let quiet = if c.dnd_urgent { "Всё уходит в центр уведомлений, баннер только у срочных" } else { "Всё уходит в центр уведомлений, без баннеров" };
-                l.row(52.0, "Не беспокоить", quiet.into(), Style::Toggle(c.dnd), Some(Action::DoNotDisturb));
-                l.row(52.0, "По расписанию", "Каждый день в выбранные часы".into(), Style::Toggle(c.dnd_schedule.is_some()), Some(Action::DndSchedule));
+                let quiet = if c.dnd_urgent {
+                    "Всё уходит в центр уведомлений, баннер только у срочных"
+                } else {
+                    "Всё уходит в центр уведомлений, без баннеров"
+                };
+                l.row(
+                    52.0,
+                    "Не беспокоить",
+                    quiet.into(),
+                    Style::Toggle(c.dnd),
+                    Some(Action::DoNotDisturb),
+                );
+                l.row(
+                    52.0,
+                    "По расписанию",
+                    "Каждый день в выбранные часы".into(),
+                    Style::Toggle(c.dnd_schedule.is_some()),
+                    Some(Action::DndSchedule),
+                );
                 if let Some(window) = c.dnd_schedule {
-                    l.choice(48.0, "Время", String::new(), crate::shell::dnd_window_label(window), Some(Action::ChoiceMenu(Some(Choice::DndWindow))));
+                    l.choice(
+                        48.0,
+                        "Время",
+                        String::new(),
+                        crate::shell::dnd_window_label(window),
+                        Some(Action::ChoiceMenu(Some(Choice::DndWindow))),
+                    );
                 }
-                l.row(52.0, "Срочные уведомления", "Пробиваются через «Не беспокоить»".into(), Style::Toggle(c.dnd_urgent), Some(Action::DndUrgent));
-                l.row(52.0, "Звук уведомлений", "Короткий сигнал при появлении баннера".into(), Style::Toggle(c.notify_sounds), Some(Action::NotifySounds));
+                l.row(
+                    52.0,
+                    "Срочные уведомления",
+                    "Пробиваются через «Не беспокоить»".into(),
+                    Style::Toggle(c.dnd_urgent),
+                    Some(Action::DndUrgent),
+                );
+                l.row(
+                    52.0,
+                    "Звук уведомлений",
+                    "Короткий сигнал при появлении баннера".into(),
+                    Style::Toggle(c.notify_sounds),
+                    Some(Action::NotifySounds),
+                );
                 l.end();
                 l.header("Уведомления программ");
                 if c.notify_apps.is_empty() {
@@ -1699,7 +2485,13 @@ impl Panel {
                 } else {
                     l.begin();
                     for (i, a) in c.notify_apps.iter().enumerate() {
-                        l.choice(48.0, &a.label, String::new(), a.delivery.label().into(), Some(Action::ChoiceMenu(Some(Choice::NotifyDelivery(i)))));
+                        l.choice(
+                            48.0,
+                            &a.label,
+                            String::new(),
+                            a.delivery.label().into(),
+                            Some(Action::ChoiceMenu(Some(Choice::NotifyDelivery(i)))),
+                        );
                     }
                     l.end();
                     l.footer("Выключенные уведомления не сохраняются.");
@@ -1709,16 +2501,30 @@ impl Panel {
                 l.hero(Page::Appearance);
                 l.begin();
                 let r = l.row(112.0, "Оформление", String::new(), Style::Row, None);
-                for (i, a) in [Appearance::Light, Appearance::Dark].into_iter().enumerate() {
+                for (i, a) in [Appearance::Light, Appearance::Dark]
+                    .into_iter()
+                    .enumerate()
+                {
                     l.push(
-                        R::new(r.x + r.w - 14.0 - (2 - i) as f32 * 102.0 + 10.0, r.y + 14.0, 92.0, 84.0),
+                        R::new(
+                            r.x + r.w - 14.0 - (2 - i) as f32 * 102.0 + 10.0,
+                            r.y + 14.0,
+                            92.0,
+                            84.0,
+                        ),
                         a.name(),
                         Style::Preview(a == Appearance::Dark, appearance() == a),
                         Some(Action::Appearance(a)),
                     );
                 }
                 let current_accent = crate::theme::accent_color();
-                let r = l.row(54.0, "Цвет акцента", current_accent.label().into(), Style::Row, None);
+                let r = l.row(
+                    54.0,
+                    "Цвет акцента",
+                    current_accent.label().into(),
+                    Style::Row,
+                    None,
+                );
                 let bar = right(r, 8.0 * 27.0 - 3.0, 24.0);
                 for (i, color) in crate::theme::AccentColor::ALL.into_iter().enumerate() {
                     l.push(
@@ -1781,7 +2587,13 @@ impl Panel {
                 );
                 if c.animations {
                     let speed = crate::animation::speed();
-                    let r = l.row(86.0, "Скорость анимаций", speed_label(speed), Style::Row, None);
+                    let r = l.row(
+                        86.0,
+                        "Скорость анимаций",
+                        speed_label(speed),
+                        Style::Row,
+                        None,
+                    );
                     l.push(
                         R::new(r.x + 14.0, r.y + 40.0, r.w - 28.0, 34.0),
                         "",
@@ -1884,7 +2696,13 @@ impl Panel {
                 l.header("Регион и форматы");
                 l.begin();
                 let current_region = crate::theme::region();
-                l.choice(48.0, "Регион", String::new(), current_region.label().into(), Some(Action::ChoiceMenu(Some(Choice::Region))));
+                l.choice(
+                    48.0,
+                    "Регион",
+                    String::new(),
+                    current_region.label().into(),
+                    Some(Action::ChoiceMenu(Some(Choice::Region))),
+                );
                 let use_24h = crate::theme::use_24h_time();
                 l.row(
                     48.0,
@@ -1897,7 +2715,10 @@ impl Panel {
                 let r = l.row(48.0, "Первый день недели", String::new(), Style::Row, None);
                 let track = right(r, 2.0 * 116.0, 28.0);
                 l.push(track, "", Style::Track, None);
-                for (i, (label, is_monday)) in [("Понедельник", true), ("Воскресенье", false)].into_iter().enumerate() {
+                for (i, (label, is_monday)) in [("Понедельник", true), ("Воскресенье", false)]
+                    .into_iter()
+                    .enumerate()
+                {
                     l.push(
                         R::new(track.x + i as f32 * 116.0, track.y, 116.0, 28.0),
                         label,
@@ -1909,7 +2730,10 @@ impl Panel {
                 let r = l.row(48.0, "Единицы измерения", String::new(), Style::Row, None);
                 let track = right(r, 2.0 * 116.0, 28.0);
                 l.push(track, "", Style::Track, None);
-                for (i, (label, is_metric)) in [("Метрические", true), ("США (дюймы, °F)", false)].into_iter().enumerate() {
+                for (i, (label, is_metric)) in [("Метрические", true), ("США (дюймы, °F)", false)]
+                    .into_iter()
+                    .enumerate()
+                {
                     l.push(
                         R::new(track.x + i as f32 * 116.0, track.y, 116.0, 28.0),
                         label,
@@ -1998,21 +2822,66 @@ impl Panel {
                 l.header("Клавиши");
                 l.begin();
                 for (title, values, current, labels, make) in [
-                    ("Задержка перед повтором", crate::settings::REPEAT_DELAYS, c.keyboard.repeat_delay, ["Долго", "", "", "", "Коротко"], Action::RepeatDelay as fn(u32) -> Action),
-                    ("Скорость повтора", crate::settings::REPEAT_RATES, c.keyboard.repeat_rate, ["Медленно", "", "", "", "Быстро"], Action::RepeatRate as fn(u32) -> Action),
+                    (
+                        "Задержка перед повтором",
+                        crate::settings::REPEAT_DELAYS,
+                        c.keyboard.repeat_delay,
+                        ["Долго", "", "", "", "Коротко"],
+                        Action::RepeatDelay as fn(u32) -> Action,
+                    ),
+                    (
+                        "Скорость повтора",
+                        crate::settings::REPEAT_RATES,
+                        c.keyboard.repeat_rate,
+                        ["Медленно", "", "", "", "Быстро"],
+                        Action::RepeatRate as fn(u32) -> Action,
+                    ),
                 ] {
-                    let r = l.row(84.0, title, format!("{}  ·  {}", labels[0], labels[4]), Style::Row, None);
+                    let r = l.row(
+                        84.0,
+                        title,
+                        format!("{}  ·  {}", labels[0], labels[4]),
+                        Style::Row,
+                        None,
+                    );
                     let track = R::new(r.x + 14.0, r.y + 46.0, r.w - 28.0, 28.0);
                     l.push(track, "", Style::Track, None);
                     let sw = track.w / values.len() as f32;
                     for (i, v) in values.into_iter().enumerate() {
-                        let label = if title.starts_with("Задержка") { format!("{v} мс") } else { format!("{v}/с") };
-                        l.push(R::new(track.x + i as f32 * sw, track.y, sw, track.h), &label, Style::Segment(current == v), Some(make(v)));
+                        let label = if title.starts_with("Задержка") {
+                            format!("{v} мс")
+                        } else {
+                            format!("{v}/с")
+                        };
+                        l.push(
+                            R::new(track.x + i as f32 * sw, track.y, sw, track.h),
+                            &label,
+                            Style::Segment(current == v),
+                            Some(make(v)),
+                        );
                     }
                 }
-                l.choice(48.0, "Клавиша Caps Lock", String::new(), c.keyboard.caps.label().into(), kb.then_some(Action::ChoiceMenu(Some(Choice::CapsLock))));
-                l.row(52.0, "Типографская раскладка", "Правый Alt: «ёлочки», — тире, ₽, ≠, ©, →".into(), Style::Toggle(c.keyboard.typography), kb.then_some(Action::Typography));
-                l.row(52.0, "Кольцо программ", "Короткое нажатие Cmd (Super) без других клавиш".into(), Style::Toggle(c.keyboard.app_ring), kb.then_some(Action::AppRing));
+                l.choice(
+                    48.0,
+                    "Клавиша Caps Lock",
+                    String::new(),
+                    c.keyboard.caps.label().into(),
+                    kb.then_some(Action::ChoiceMenu(Some(Choice::CapsLock))),
+                );
+                l.row(
+                    52.0,
+                    "Типографская раскладка",
+                    "Правый Alt: «ёлочки», — тире, ₽, ≠, ©, →".into(),
+                    Style::Toggle(c.keyboard.typography),
+                    kb.then_some(Action::Typography),
+                );
+                l.row(
+                    52.0,
+                    "Кольцо программ",
+                    "Короткое нажатие Cmd (Super) без других клавиш".into(),
+                    Style::Toggle(c.keyboard.app_ring),
+                    kb.then_some(Action::AppRing),
+                );
                 l.end();
                 l.footer("Автоповтор применяется сразу во всех программах. В кольце программы выбирают стрелками, Tab, колесом, первой буквой или движением мыши; Enter или щелчок — перейти, Esc — закрыть. Типографская раскладка Ильи Бирмана: с правым Alt набираются типографские символы, с Shift + правый Alt — дополнительные.");
                 l.header("Озвучивание набора");
@@ -2031,7 +2900,9 @@ impl Panel {
                     c.keyboard.typing_profile.label().into(),
                     Some(Action::ChoiceMenu(Some(Choice::TypingProfile))),
                 );
-                let typing_vol = self.typing_volume_drag.map_or(c.keyboard.typing_volume, |(_, v)| v);
+                let typing_vol = self
+                    .typing_volume_drag
+                    .map_or(c.keyboard.typing_volume, |(_, v)| v);
                 let r = l.row(
                     88.0,
                     "Громкость клавиш",
@@ -2064,11 +2935,28 @@ impl Panel {
                 l.header("Сочетания действий");
                 l.begin();
                 for action in crate::shortcuts::Action::ALL.iter().copied() {
-                    let value = if self.shortcut_capture == Some(action) { "Нажмите сочетание…".into() }
-                        else { self.keybindings.chord(action).map_or("Выключено".into(), |c| c.label()) };
-                    l.choice(44.0, action.label(), String::new(), value, Some(Action::EditShortcut(action)));
+                    let value = if self.shortcut_capture == Some(action) {
+                        "Нажмите сочетание…".into()
+                    } else {
+                        self.keybindings
+                            .chord(action)
+                            .map_or("Выключено".into(), |c| c.label())
+                    };
+                    l.choice(
+                        44.0,
+                        action.label(),
+                        String::new(),
+                        value,
+                        Some(Action::EditShortcut(action)),
+                    );
                 }
-                l.row(48.0, "Вернуть стандартные сочетания", String::new(), Style::Row, Some(Action::ResetShortcuts));
+                l.row(
+                    48.0,
+                    "Вернуть стандартные сочетания",
+                    String::new(),
+                    Style::Row,
+                    Some(Action::ResetShortcuts),
+                );
                 l.end();
                 l.footer("Нажмите на действие, затем сочетание с Ctrl, Alt или Super. Esc — отмена; Backspace — выключить. Super+1…9 переключает рабочие столы, Super+Shift+1…9 переносит окно. Super+L, Alt+Tab и системные клавиши сохраняются.");
             }
@@ -2102,7 +2990,13 @@ impl Panel {
                 l.footer("Тема и размер применяются к курсору Пёрышка и к программам, открытым после изменения.");
                 l.header("Мышь и трекпад");
                 l.begin();
-                let r = l.row(86.0, "Скорость перемещения", String::new(), Style::Row, None);
+                let r = l.row(
+                    86.0,
+                    "Скорость перемещения",
+                    String::new(),
+                    Style::Row,
+                    None,
+                );
                 l.push(
                     R::new(r.x + 14.0, r.y + 40.0, r.w - 28.0, 34.0),
                     "",
@@ -2110,10 +3004,30 @@ impl Panel {
                     Some(Action::PointerSpeed(p.speed)),
                 );
                 for (label, detail, on, action) in [
-                    ("Естественная прокрутка мыши", "Содержимое следует за колесом, как на трекпаде", p.natural_mouse, Action::NaturalMouse),
-                    ("Естественная прокрутка трекпада", "Содержимое следует за движением пальцев", p.natural_touchpad, Action::NaturalTouchpad),
-                    ("Касание вместо нажатия", "Лёгкое касание трекпада — щелчок", p.tap_to_click, Action::TapToClick),
-                    ("Основная кнопка справа", "Для левой руки", p.left_handed, Action::LeftHanded),
+                    (
+                        "Естественная прокрутка мыши",
+                        "Содержимое следует за колесом, как на трекпаде",
+                        p.natural_mouse,
+                        Action::NaturalMouse,
+                    ),
+                    (
+                        "Естественная прокрутка трекпада",
+                        "Содержимое следует за движением пальцев",
+                        p.natural_touchpad,
+                        Action::NaturalTouchpad,
+                    ),
+                    (
+                        "Касание вместо нажатия",
+                        "Лёгкое касание трекпада — щелчок",
+                        p.tap_to_click,
+                        Action::TapToClick,
+                    ),
+                    (
+                        "Основная кнопка справа",
+                        "Для левой руки",
+                        p.left_handed,
+                        Action::LeftHanded,
+                    ),
                 ] {
                     l.row(52.0, label, detail.into(), Style::Toggle(on), Some(action));
                 }
@@ -2121,18 +3035,26 @@ impl Panel {
 
                 if self.cursor_picker {
                     let themes = c.system.cursor_themes.clone();
-                    let mut items: Vec<(String, Option<String>, bool)> = vec![(
-                        "Как в системе".into(),
-                        None,
-                        p.cursor_theme.is_none(),
-                    )];
-                    items.extend(themes.iter().map(|t| (theme_label(t), Some(t.clone()), p.cursor_theme.as_deref() == Some(t.as_str()))));
+                    let mut items: Vec<(String, Option<String>, bool)> =
+                        vec![("Как в системе".into(), None, p.cursor_theme.is_none())];
+                    items.extend(themes.iter().map(|t| {
+                        (
+                            theme_label(t),
+                            Some(t.clone()),
+                            p.cursor_theme.as_deref() == Some(t.as_str()),
+                        )
+                    }));
                     let mh = items.len().min(10) as f32 * 26.0 + 10.0;
                     let mut my = anchor.y + anchor.h + 4.0 - self.scroll;
                     if my + mh > h - 8.0 {
                         my = (anchor.y - self.scroll - 4.0 - mh).max(TOOLBAR_CLIP);
                     }
-                    l.fixed(R::new(0.0, -100.0, w, h + 200.0), "", Style::Scrim(false), Some(Action::CursorPicker));
+                    l.fixed(
+                        R::new(0.0, -100.0, w, h + 200.0),
+                        "",
+                        Style::Scrim(false),
+                        Some(Action::CursorPicker),
+                    );
                     let menu = R::new(anchor.x, my, anchor.w, mh);
                     l.fixed(menu, "", Style::Menu, None);
                     for (i, (label, value, checked)) in items.into_iter().take(10).enumerate() {
@@ -2146,29 +3068,7 @@ impl Panel {
                 }
             }
             Page::Displays => {
-                let r = R::new(x, l.y, cw, 168.0);
-                let d = l.push(r, c.display_name, Style::Display, None);
-                d.detail = c.current.label();
-                l.y += 168.0 + 20.0;
-                if c.monitors.len()>1 {
-                    l.begin();
-                    for m in &c.monitors {
-                        let detail=format!("{} × {} · ({}, {}){}",m.rect.w,m.rect.h,m.rect.x,m.rect.y,if m.primary {" · Основной"}else{""});
-                        let r=l.row(if m.primary{52.0}else{92.0},&m.name,detail,Style::Row,None);
-                        if !m.primary {
-                            l.push(R::new(r.x+r.w-14.0-150.0,r.y+12.0,150.0,26.0),"Сделать основным",Style::Push(false),(!self.confirming).then(||Action::PrimaryMonitor(m.name.clone())));
-                            // Position relative to the main display: a segmented control under the name.
-                            let track=R::new(r.x+14.0,r.y+52.0,r.w-28.0,28.0);
-                            l.push(track,"",Style::Track,None);
-                            let sw=track.w/4.0;
-                            for (i,label) in ["Слева","Справа","Сверху","Снизу"].iter().enumerate(){
-                                l.push(R::new(track.x+i as f32*sw,track.y,sw,track.h),label,Style::Segment(false),(!self.confirming).then(||Action::PositionMonitor(m.name.clone(),i as u8)));
-                            }
-                        }
-                    }
-                    l.end();l.y+=12.0;
-                    l.footer("Меню и Dock — на основном экране. Масштаб общий для всех дисплеев.");
-                }
+                self.display_controls(&mut l, c);
 
                 l.begin();
                 let r = l.row(
@@ -2190,15 +3090,27 @@ impl Panel {
                         (!self.confirming).then_some(Action::Scale(scale)),
                     );
                 }
-                l.row(52.0, "Увеличивать Wine и старые приложения", "Системный масштаб; возможна небольшая размытость".into(), Style::Toggle(c.xwayland_hidpi), Some(Action::XwaylandHidpi));
+                l.row(
+                    52.0,
+                    "Увеличивать Wine и старые приложения",
+                    "Системный масштаб; возможна небольшая размытость".into(),
+                    Style::Toggle(c.xwayland_hidpi),
+                    Some(Action::XwaylandHidpi),
+                );
                 let selected = self
                     .selected_mode
                     .and_then(|i| c.modes.get(i))
                     .copied()
                     .unwrap_or(c.current);
                 if c.direct {
-                    l.choice(48.0, "Режим основного дисплея", String::new(), selected.label(),
-                        (!self.confirming && c.modes.len() > 1).then_some(Action::ChoiceMenu(Some(Choice::DisplayMode))));
+                    l.choice(
+                        48.0,
+                        "Режим основного дисплея",
+                        c.display_name.into(),
+                        selected.label(),
+                        (!self.confirming && c.modes.len() > 1)
+                            .then_some(Action::ChoiceMenu(Some(Choice::DisplayMode))),
+                    );
                     l.end();
                     let r = R::new(x + cw - 170.0, l.y, 170.0, 28.0);
                     l.push(
@@ -2209,7 +3121,13 @@ impl Panel {
                     );
                     l.y += 40.0;
                 } else {
-                    let r = l.row(48.0, "Режим основного дисплея", String::new(), Style::Row, None);
+                    let r = l.row(
+                        48.0,
+                        "Режим основного дисплея",
+                        String::new(),
+                        Style::Row,
+                        None,
+                    );
                     let _ = r;
                     l.out.last_mut().unwrap().value = "Задаётся окном".into();
                     l.end();
@@ -2217,12 +3135,36 @@ impl Panel {
                 }
                 l.header("Ночной режим");
                 l.begin();
-                l.row(52.0, "Включить сейчас", "Тёплые цвета вечером легче для глаз".into(), Style::Toggle(c.night_active), Some(Action::NightNow));
-                l.row(52.0, "По расписанию", "Каждый день в выбранные часы".into(), Style::Toggle(c.night.schedule.is_some()), Some(Action::NightSchedule));
+                l.row(
+                    52.0,
+                    "Включить сейчас",
+                    "Тёплые цвета вечером легче для глаз".into(),
+                    Style::Toggle(c.night_active),
+                    Some(Action::NightNow),
+                );
+                l.row(
+                    52.0,
+                    "По расписанию",
+                    "Каждый день в выбранные часы".into(),
+                    Style::Toggle(c.night.schedule.is_some()),
+                    Some(Action::NightSchedule),
+                );
                 if let Some(w) = c.night.schedule {
-                    l.choice(48.0, "Время", String::new(), crate::shell::dnd_window_label(w), Some(Action::ChoiceMenu(Some(Choice::NightWindow))));
+                    l.choice(
+                        48.0,
+                        "Время",
+                        String::new(),
+                        crate::shell::dnd_window_label(w),
+                        Some(Action::ChoiceMenu(Some(Choice::NightWindow))),
+                    );
                 }
-                l.choice(48.0, "Цветовая температура", String::new(), crate::night::warmth_label(c.night.kelvin), Some(Action::ChoiceMenu(Some(Choice::NightWarmth))));
+                l.choice(
+                    48.0,
+                    "Цветовая температура",
+                    String::new(),
+                    crate::night::warmth_label(c.night.kelvin),
+                    Some(Action::ChoiceMenu(Some(Choice::NightWarmth))),
+                );
                 l.end();
                 l.footer(if c.direct {"Цвета меняются плавно за несколько секунд."} else {"Ночной режим меняет цвета монитора в прямой сессии Пёрышка; в окне настройки только сохраняются."});
             }
@@ -2232,7 +3174,11 @@ impl Panel {
                 l.header("Приложения по умолчанию");
                 l.begin();
                 use crate::system_preferences::DefaultKind;
-                const KINDS: [DefaultKind; 3] = [DefaultKind::Browser, DefaultKind::Terminal, DefaultKind::FileManager];
+                const KINDS: [DefaultKind; 3] = [
+                    DefaultKind::Browser,
+                    DefaultKind::Terminal,
+                    DefaultKind::FileManager,
+                ];
                 let mut anchors = [R::new(0.0, 0.0, 0.0, 0.0); 3];
                 for (i, (label, kind)) in ["Веб-браузер", "Терминал", "Файловый менеджер"]
                     .into_iter()
@@ -2259,7 +3205,8 @@ impl Panel {
                     l.row(
                         52.0,
                         "Нет программ в автозапуске",
-                        "Добавьте приложения, которые должны открываться при входе в систему".into(),
+                        "Добавьте приложения, которые должны открываться при входе в систему"
+                            .into(),
                         Style::Row,
                         None,
                     );
@@ -2334,11 +3281,21 @@ impl Panel {
                     if my + mh > h - 8.0 {
                         my = (anchor.y - self.scroll - 4.0 - mh).max(TOOLBAR_CLIP);
                     }
-                    l.fixed(R::new(0.0, -100.0, w, h + 200.0), "", Style::Scrim(false), Some(Action::AppPicker(kind)));
+                    l.fixed(
+                        R::new(0.0, -100.0, w, h + 200.0),
+                        "",
+                        Style::Scrim(false),
+                        Some(Action::AppPicker(kind)),
+                    );
                     let menu = R::new(anchor.x, my, anchor.w, mh);
                     l.fixed(menu, "", Style::Menu, None);
                     if apps.is_empty() {
-                        l.fixed(R::new(menu.x + 4.0, my + 5.0, menu.w - 8.0, 26.0), "Не найдено", Style::MenuItem(false), None);
+                        l.fixed(
+                            R::new(menu.x + 4.0, my + 5.0, menu.w - 8.0, 26.0),
+                            "Не найдено",
+                            Style::MenuItem(false),
+                            None,
+                        );
                     }
                     for (i, app) in apps.into_iter().enumerate() {
                         let selected = state.default_id(kind) == Some(app.id.as_str());
@@ -2362,8 +3319,8 @@ impl Panel {
                         Style::Scrim(true),
                         Some(Action::AutostartPicker(false)),
                     );
-                    l.fixed(sheet, "Добавить в автозапуск", Style::Sheet, None).detail =
-                        "Выберите установленное приложение".into();
+                    l.fixed(sheet, "Добавить в автозапуск", Style::Sheet, None)
+                        .detail = "Выберите установленное приложение".into();
                     l.fixed(
                         R::new(sheet.x + 20.0, sheet.y + 52.0, sw - 40.0, 28.0),
                         self.autostart_query.text(),
@@ -2392,7 +3349,12 @@ impl Panel {
                             .iter()
                             .any(|item| item.id == app.id && item.enabled);
                         l.fixed(
-                            R::new(sheet.x + 16.0, sheet.y + 88.0 + i as f32 * 30.0, sw - 32.0, 28.0),
+                            R::new(
+                                sheet.x + 16.0,
+                                sheet.y + 88.0 + i as f32 * 30.0,
+                                sw - 32.0,
+                                28.0,
+                            ),
                             &app.name,
                             Style::MenuItem(already),
                             (!state.busy).then_some(Action::AddAutostart(app.id.clone())),
@@ -2414,7 +3376,8 @@ impl Panel {
                 l.row(
                     52.0,
                     "История буфера обмена",
-                    "Только в памяти, без картинок и паролей. Открывается по Super + Shift + V".into(),
+                    "Только в памяти, без картинок и паролей. Открывается по Super + Shift + V"
+                        .into(),
                     Style::Toggle(c.clipboard_history),
                     Some(Action::ClipboardHistory),
                 );
@@ -2430,7 +3393,10 @@ impl Panel {
                 );
                 let track = right(r, 3.0 * 92.0, 28.0);
                 l.push(track, "", Style::Track, None);
-                for (i, policy) in crate::file_portal::ScreenCapturePolicy::ALL.into_iter().enumerate() {
+                for (i, policy) in crate::file_portal::ScreenCapturePolicy::ALL
+                    .into_iter()
+                    .enumerate()
+                {
                     l.push(
                         R::new(track.x + i as f32 * 92.0, track.y, 92.0, track.h),
                         policy.label(),
@@ -2527,8 +3493,8 @@ impl Panel {
                         Style::Scrim(true),
                         Some(Action::ScreenCapturePicker(false)),
                     );
-                    l.fixed(sheet, "Добавить программу", Style::Sheet, None).detail =
-                        "Разрешить доступ к записи экрана".into();
+                    l.fixed(sheet, "Добавить программу", Style::Sheet, None)
+                        .detail = "Разрешить доступ к записи экрана".into();
                     l.fixed(
                         R::new(sheet.x + 20.0, sheet.y + 52.0, sw - 40.0, 28.0),
                         self.privacy_query.text(),
@@ -2556,7 +3522,12 @@ impl Panel {
                             crate::file_portal::same_app_id(&item.id, &app.id) && item.allowed
                         });
                         l.fixed(
-                            R::new(sheet.x + 16.0, sheet.y + 88.0 + i as f32 * 30.0, sw - 32.0, 28.0),
+                            R::new(
+                                sheet.x + 16.0,
+                                sheet.y + 88.0 + i as f32 * 30.0,
+                                sw - 32.0,
+                                28.0,
+                            ),
                             &app.name,
                             Style::MenuItem(already),
                             Some(Action::AddScreenCaptureApp(app.id.clone())),
@@ -2640,7 +3611,12 @@ impl Panel {
                 if self.zone_picker {
                     let sw = (w - 120.0).min(440.0);
                     let sheet = R::new((w - sw) / 2.0, 0.0, sw, 120.0 + 8.0 * 30.0);
-                    l.fixed(R::new(0.0, -100.0, w, h + 200.0), "", Style::Scrim(true), Some(Action::ZonePicker));
+                    l.fixed(
+                        R::new(0.0, -100.0, w, h + 200.0),
+                        "",
+                        Style::Scrim(true),
+                        Some(Action::ZonePicker),
+                    );
                     l.fixed(sheet, "Часовой пояс", Style::Sheet, None).detail =
                         "Начните вводить город или регион".into();
                     l.fixed(
@@ -2656,14 +3632,14 @@ impl Panel {
                         .filter(|z| zone_matches(z, &query))
                         .collect();
                     let offset = self.picker_offset(filtered.len());
-                    for (i, zone) in filtered
-                        .into_iter()
-                        .skip(offset)
-                        .take(8)
-                        .enumerate()
-                    {
+                    for (i, zone) in filtered.into_iter().skip(offset).take(8).enumerate() {
                         l.fixed(
-                            R::new(sheet.x + 16.0, sheet.y + 88.0 + i as f32 * 30.0, sw - 32.0, 28.0),
+                            R::new(
+                                sheet.x + 16.0,
+                                sheet.y + 88.0 + i as f32 * 30.0,
+                                sw - 32.0,
+                                28.0,
+                            ),
                             &zone.replace('_', " "),
                             Style::MenuItem(time.zone == *zone),
                             enabled.then_some(Action::Timezone(zone.clone())),
@@ -2687,25 +3663,42 @@ impl Panel {
                 let card = R::new(x, l.y, cw, geo.height);
                 l.push(
                     card,
-                    &c.wallpaper_image.map_or_else(|| c.wallpaper.name().to_string(), |s| s.name()),
+                    &c.wallpaper_image
+                        .map_or_else(|| c.wallpaper.name().to_string(), |s| s.name()),
                     Style::WallpaperCard,
                     None,
                 );
                 l.y += geo.height + 8.0;
-                let (bw1, bw2) = (((geo.info.w - 8.0) * 0.54).min(128.0), ((geo.info.w - 8.0) * 0.46).min(108.0));
+                let (bw1, bw2) = (
+                    ((geo.info.w - 8.0) * 0.54).min(128.0),
+                    ((geo.info.w - 8.0) * 0.46).min(108.0),
+                );
                 let by = card.y + card.h - 18.0 - 28.0;
                 l.push(
                     R::new(geo.info.x, by, bw1, 28.0),
-                    if self.wallpaper_busy { "Выбор…" } else { "Выбрать файл…" },
+                    if self.wallpaper_busy {
+                        "Выбор…"
+                    } else {
+                        "Выбрать файл…"
+                    },
                     Style::Push(false),
                     (!self.wallpaper_busy).then_some(Action::ChooseWallpaper),
                 );
-                l.push(R::new(geo.info.x + bw1 + 8.0, by, bw2, 28.0), "Следующие", Style::Push(false), Some(Action::NextWallpaper));
+                l.push(
+                    R::new(geo.info.x + bw1 + 8.0, by, bw2, 28.0),
+                    "Следующие",
+                    Style::Push(false),
+                    Some(Action::NextWallpaper),
+                );
                 l.begin();
                 let r = l.row(
                     48.0,
                     "Масштаб",
-                    if picture { String::new() } else { "Только для изображений".into() },
+                    if picture {
+                        String::new()
+                    } else {
+                        "Только для изображений".into()
+                    },
                     Style::Row,
                     None,
                 );
@@ -2760,17 +3753,30 @@ impl Panel {
                 let tw = ((cw - 28.0 - 3.0 * 12.0) / 4.0).floor();
                 let th = (tw * 0.5625).round() + 22.0;
                 let rows = crate::wallpaper::COUNT.div_ceil(4);
-                let r = l.row(rows as f32 * (th + 10.0) + 18.0, "", String::new(), Style::Row, None);
+                let r = l.row(
+                    rows as f32 * (th + 10.0) + 18.0,
+                    "",
+                    String::new(),
+                    Style::Row,
+                    None,
+                );
                 for i in 0..crate::wallpaper::COUNT {
                     let (col, row) = ((i % 4) as f32, (i / 4) as f32);
                     l.push(
-                        R::new(r.x + 14.0 + col * (tw + 12.0), r.y + 14.0 + row * (th + 10.0), tw, th),
+                        R::new(
+                            r.x + 14.0 + col * (tw + 12.0),
+                            r.y + 14.0 + row * (th + 10.0),
+                            tw,
+                            th,
+                        ),
                         crate::wallpaper::NAMES[i],
                         Style::Wallpaper(
                             i,
                             c.wallpaper_image == Some(&crate::wallpaper::ImageSource::Bundled(i)),
                         ),
-                        Some(Action::WallpaperImage(Some(crate::wallpaper::ImageSource::Bundled(i)))),
+                        Some(Action::WallpaperImage(Some(
+                            crate::wallpaper::ImageSource::Bundled(i),
+                        ))),
                     );
                 }
                 l.end();
@@ -2799,23 +3805,44 @@ impl Panel {
                 let r = l.row(48.0, "Размер значков", String::new(), Style::Row, None);
                 let track = right(r, 3.0 * 96.0, 28.0);
                 l.push(track, "", Style::Track, None);
-                for (i, (size, label)) in crate::theme::DOCK_SIZES.iter().zip(["Маленькие", "Средние", "Крупные"]).enumerate() {
-                    l.push(R::new(track.x + i as f32 * 96.0, track.y, 96.0, track.h), label, Style::Segment(crate::theme::dock_icon() == *size), Some(Action::DockSize(*size as u32)));
+                for (i, (size, label)) in crate::theme::DOCK_SIZES
+                    .iter()
+                    .zip(["Маленькие", "Средние", "Крупные"])
+                    .enumerate()
+                {
+                    l.push(
+                        R::new(track.x + i as f32 * 96.0, track.y, 96.0, track.h),
+                        label,
+                        Style::Segment(crate::theme::dock_icon() == *size),
+                        Some(Action::DockSize(*size as u32)),
+                    );
                 }
                 let r = l.row(48.0, "Положение на экране", String::new(), Style::Row, None);
                 let track = right(r, 3.0 * 96.0, 28.0);
                 l.push(track, "", Style::Track, None);
                 for (i, edge) in crate::theme::DockEdge::ALL.into_iter().enumerate() {
-                    l.push(R::new(track.x + i as f32 * 96.0, track.y, 96.0, track.h), edge.label(), Style::Segment(crate::theme::dock_edge() == edge), Some(Action::DockEdge(edge)));
+                    l.push(
+                        R::new(track.x + i as f32 * 96.0, track.y, 96.0, track.h),
+                        edge.label(),
+                        Style::Segment(crate::theme::dock_edge() == edge),
+                        Some(Action::DockEdge(edge)),
+                    );
                 }
                 l.row(
                     52.0,
                     "Сворачивать окна в значок программы",
-                    "Без отдельных значков у Корзины; свёрнутые окна отмечены янтарной точкой".into(),
+                    "Без отдельных значков у Корзины; свёрнутые окна отмечены янтарной точкой"
+                        .into(),
                     Style::Toggle(crate::theme::dock_minimize_to_app()),
                     Some(Action::DockMinimizeToApp),
                 );
-                l.row(52.0, "Автоматически скрывать Dock", "Появляется, когда указатель у нижнего края".into(), Style::Toggle(crate::theme::dock_autohide()), Some(Action::DockAutohide));
+                l.row(
+                    52.0,
+                    "Автоматически скрывать Dock",
+                    "Появляется, когда указатель у нижнего края".into(),
+                    Style::Toggle(crate::theme::dock_autohide()),
+                    Some(Action::DockAutohide),
+                );
                 l.end();
                 l.header("Снимки экрана");
                 l.begin();
@@ -2852,7 +3879,7 @@ impl Panel {
                 let r = l.row(
                     52.0,
                     "Формат файлов",
-                    format!("Расширение .{}" , current_fmt.extension()),
+                    format!("Расширение .{}", current_fmt.extension()),
                     Style::Row,
                     None,
                 );
@@ -2871,14 +3898,24 @@ impl Panel {
                 l.header("Активные углы");
                 l.begin();
                 for (i, name) in crate::hot_corners::CORNER_NAMES.iter().enumerate() {
-                    l.choice(48.0, name, String::new(), c.hot_corners[i].label().into(), Some(Action::ChoiceMenu(Some(Choice::HotCorner(i)))));
+                    l.choice(
+                        48.0,
+                        name,
+                        String::new(),
+                        c.hot_corners[i].label().into(),
+                        Some(Action::ChoiceMenu(Some(Choice::HotCorner(i)))),
+                    );
                 }
                 l.end();
                 l.footer("Подведите указатель в угол экрана, чтобы выполнить действие.");
             }
         }
         if let Some(choice) = self.choice_menu {
-            let anchor = l.out.iter().find(|i| matches!(&i.action, Some(Action::ChoiceMenu(Some(k))) if *k == choice)).map(|i| i.rect);
+            let anchor = l
+                .out
+                .iter()
+                .find(|i| matches!(&i.action, Some(Action::ChoiceMenu(Some(k))) if *k == choice))
+                .map(|i| i.rect);
             let (labels, mut current) = choice_options(choice, c);
             if choice == Choice::DisplayMode && self.selected_mode.is_some() {
                 current = self.selected_mode;
@@ -2888,7 +3925,10 @@ impl Panel {
                 // Long lists (display modes) show the part around the current option that fits.
                 let fit = (((h - TOOLBAR_CLIP - 18.0) / 26.0).floor() as usize).max(1);
                 let shown = labels.len().min(fit);
-                let start = current.unwrap_or(0).saturating_sub(fit / 2).min(labels.len() - shown);
+                let start = current
+                    .unwrap_or(0)
+                    .saturating_sub(fit / 2)
+                    .min(labels.len() - shown);
                 let mw = 240.0f32.min(row.w - 28.0);
                 let mh = shown as f32 * 26.0 + 10.0;
                 let mut my = row.y + row.h - 6.0 - self.scroll;
@@ -2896,9 +3936,20 @@ impl Panel {
                     my = (row.y + 6.0 - self.scroll - mh).max(TOOLBAR_CLIP);
                 }
                 let menu = R::new(row.x + row.w - 8.0 - mw, my, mw, mh);
-                l.fixed(R::new(0.0, -100.0, w, h + 200.0), "", Style::Scrim(false), Some(Action::ChoiceMenu(None)));
+                l.fixed(
+                    R::new(0.0, -100.0, w, h + 200.0),
+                    "",
+                    Style::Scrim(false),
+                    Some(Action::ChoiceMenu(None)),
+                );
                 l.fixed(menu, "", Style::Menu, None);
-                for (n, (i, label)) in labels.iter().enumerate().skip(start).take(shown).enumerate() {
+                for (n, (i, label)) in labels
+                    .iter()
+                    .enumerate()
+                    .skip(start)
+                    .take(shown)
+                    .enumerate()
+                {
                     l.fixed(
                         R::new(menu.x + 4.0, my + 5.0 + n as f32 * 26.0, mw - 8.0, 26.0),
                         label,
@@ -2912,9 +3963,14 @@ impl Panel {
             let sw = (w - 120.0).min(500.0);
             let rows = SOURCES.len().div_ceil(2) as f32;
             let sheet = R::new((w - sw) / 2.0, 0.0, sw, 112.0 + rows * 44.0);
-            l.fixed(R::new(0.0, -100.0, w, h + 200.0), "", Style::Scrim(true), Some(Action::AddPicker(false)));
-            l.fixed(sheet, "Добавить источник ввода", Style::Sheet, None).detail =
-                format!("Выбрано {} из 4", c.keyboard.layouts.len());
+            l.fixed(
+                R::new(0.0, -100.0, w, h + 200.0),
+                "",
+                Style::Scrim(true),
+                Some(Action::AddPicker(false)),
+            );
+            l.fixed(sheet, "Добавить источник ввода", Style::Sheet, None)
+                .detail = format!("Выбрано {} из 4", c.keyboard.layouts.len());
             let cell = (sw - 50.0) / 2.0;
             for (i, s) in SOURCES.into_iter().enumerate() {
                 let exists = c.keyboard.layouts.iter().any(|l| l == s.id);
@@ -2930,7 +3986,8 @@ impl Panel {
                         badge: s.badge,
                         selected: exists,
                     },
-                    (!exists && c.keyboard.layouts.len() < 4 && kb).then(|| Action::AddSource(s.id.into())),
+                    (!exists && c.keyboard.layouts.len() < 4 && kb)
+                        .then(|| Action::AddSource(s.id.into())),
                 );
             }
             l.fixed(
@@ -2942,8 +3999,8 @@ impl Panel {
         }
         if self.confirming {
             let r = R::new(x, h - 64.0, cw, 52.0);
-            l.fixed(r, "Сохранить новый режим?", Style::Banner(false), None).detail =
-                "Без подтверждения прежний режим вернётся через 15 секунд.".into();
+            l.fixed(r, "Сохранить новый режим?", Style::Banner(false), None)
+                .detail = "Без подтверждения прежний режим вернётся через 15 секунд.".into();
             l.fixed(
                 R::new(r.x + r.w - 214.0, r.y + 12.0, 96.0, 28.0),
                 "Вернуть",
@@ -2959,8 +4016,13 @@ impl Panel {
         } else if let Some(e) = &self.error {
             l.fixed(R::new(x, h - 52.0, cw, 40.0), e, Style::Banner(true), None);
         } else if self.shortcut_capture.is_some() && self.page == Page::Keyboard {
-            l.fixed(R::new(x, h - 64.0, cw, 52.0), "Нажмите новое сочетание", Style::Banner(false), None).detail =
-                "Esc — отмена; Backspace — выключить.".into();
+            l.fixed(
+                R::new(x, h - 64.0, cw, 52.0),
+                "Нажмите новое сочетание",
+                Style::Banner(false),
+                None,
+            )
+            .detail = "Esc — отмена; Backspace — выключить.".into();
         }
         let mut controls = l.out;
         for control in controls.iter_mut().filter(|c| !c.fixed) {
@@ -2971,7 +4033,11 @@ impl Panel {
     fn audio_volume(&self, device: &crate::controls::Sink, input: bool) -> f32 {
         use crate::controls::Control;
         match &self.audio_drag {
-            Some((_, Control::InputVolume { source, value })) if input && *source == device.name => *value,
+            Some((_, Control::InputVolume { source, value }))
+                if input && *source == device.name =>
+            {
+                *value
+            }
             Some((_, Control::Volume { sink, value })) if !input && *sink == device.name => *value,
             _ => device.volume(),
         }
@@ -2995,13 +4061,17 @@ impl Panel {
         };
         let sent = *self.audio_sent_volume.get_or_insert(*current);
         *current = value;
-        if (sent - value).abs() < 0.02 { return None; }
+        if (sent - value).abs() < 0.02 {
+            return None;
+        }
         self.audio_sent_volume = Some(value);
         Some(Action::Audio(command.clone()))
     }
     pub fn audio_release(&mut self) -> Option<Action> {
         self.audio_sent_volume = None;
-        self.audio_drag.take().map(|(_, command)| Action::Audio(command))
+        self.audio_drag
+            .take()
+            .map(|(_, command)| Action::Audio(command))
     }
     pub fn typing_volume_motion(&mut self, x: f32) -> Option<Action> {
         let (rect, current) = self.typing_volume_drag.as_mut()?;
@@ -3028,7 +4098,8 @@ impl Panel {
     /// Hover identity: style kind plus position, compared before and after a move.
     pub fn hover_key(&self, w: f32, h: f32, c: &Context<'_>) -> Option<(i32, i32)> {
         let controls = self.controls(w, h, c);
-        self.hovered_index(&controls, h).map(|i| (controls[i].rect.x as i32, controls[i].rect.y as i32))
+        self.hovered_index(&controls, h)
+            .map(|i| (controls[i].rect.x as i32, controls[i].rect.y as i32))
     }
 
     pub fn hit(&self, x: f32, y: f32, w: f32, h: f32, c: &Context<'_>) -> Option<Action> {
@@ -3041,22 +4112,32 @@ impl Panel {
             (Style::Slider(_), Some(Action::PointerSpeed(_))) => {
                 let t = ((x - control.rect.x - 10.0) / (control.rect.w - 20.0)).clamp(0.0, 1.0);
                 // Snap to tenths, like the tick marks.
-                Some(Action::PointerSpeed(((t as f64 * 2.0 - 1.0) * 10.0).round() / 10.0))
+                Some(Action::PointerSpeed(
+                    ((t as f64 * 2.0 - 1.0) * 10.0).round() / 10.0,
+                ))
             }
             (Style::Slider(_), Some(Action::AnimationSpeed(_))) => {
                 let t = ((x - control.rect.x - 10.0) / (control.rect.w - 20.0)).clamp(0.0, 1.0);
-                Some(Action::AnimationSpeed(crate::animation::slider_to_speed(t as f64)))
+                Some(Action::AnimationSpeed(crate::animation::slider_to_speed(
+                    t as f64,
+                )))
             }
             (Style::Volume(_), Some(Action::TypingVolume(_))) => {
                 let t = ((x - control.rect.x - 10.0) / (control.rect.w - 20.0)).clamp(0.0, 1.0);
                 Some(Action::TypingVolume((t * 100.0).round() as u8))
             }
             (Style::Volume(_), Some(Action::Audio(command))) => {
-                let value = ((x-control.rect.x-10.0)/(control.rect.w-20.0)).clamp(0.0, 1.0);
+                let value = ((x - control.rect.x - 10.0) / (control.rect.w - 20.0)).clamp(0.0, 1.0);
                 Some(Action::Audio(match command {
-                    crate::controls::Control::InputVolume { source, .. } => crate::controls::Control::InputVolume { source, value },
-                    crate::controls::Control::Volume { sink, .. } => crate::controls::Control::Volume { sink, value },
-                    crate::controls::Control::StreamVolume { index, .. } => crate::controls::Control::StreamVolume { index, value },
+                    crate::controls::Control::InputVolume { source, .. } => {
+                        crate::controls::Control::InputVolume { source, value }
+                    }
+                    crate::controls::Control::Volume { sink, .. } => {
+                        crate::controls::Control::Volume { sink, value }
+                    }
+                    crate::controls::Control::StreamVolume { index, .. } => {
+                        crate::controls::Control::StreamVolume { index, value }
+                    }
                     other => other,
                 }))
             }
@@ -3064,7 +4145,11 @@ impl Panel {
         }
     }
     fn text_rect(&self, x: f32, y: f32, w: f32, h: f32, c: &Context<'_>) -> Option<R> {
-        self.controls(w, h, c).into_iter().rev().find(|i| i.rect.contains(x, y) && matches!(i.style, Style::TextField(_))).map(|i| i.rect)
+        self.controls(w, h, c)
+            .into_iter()
+            .rev()
+            .find(|i| i.rect.contains(x, y) && matches!(i.style, Style::TextField(_)))
+            .map(|i| i.rect)
     }
     pub fn debug_point(
         &self,
@@ -3081,6 +4166,47 @@ impl Panel {
             .find(|i| i.action.as_ref().is_some_and(&predicate))
             .map(|i| (i.rect.x + i.rect.w / 2.0, i.rect.y + i.rect.h / 2.0))
     }
+
+    pub(crate) fn debug_display_side_state(
+        &self,
+        w: f32,
+        h: f32,
+        c: &Context<'_>,
+        expected: crate::monitors::Side,
+    ) -> Option<(bool, bool)> {
+        self.controls(w, h, c)
+            .into_iter()
+            .find_map(|control| match control.style {
+                Style::DisplaySide { side, selected } if side == expected => {
+                    Some((selected, control.action.is_some()))
+                }
+                _ => None,
+            })
+    }
+
+    pub(crate) fn debug_display_numbers(
+        &self,
+        w: f32,
+        h: f32,
+        c: &Context<'_>,
+        name: &str,
+    ) -> Vec<(usize, bool)> {
+        self.controls(w, h, c)
+            .into_iter()
+            .filter(|control| control.label == name)
+            .filter_map(|control| match control.style {
+                Style::Display {
+                    number: Some(number),
+                    primary,
+                    ..
+                }
+                | Style::DisplayLegend {
+                    number, primary, ..
+                } => Some((number, primary)),
+                _ => None,
+            })
+            .collect()
+    }
     fn picker_total(&self, c: &Context<'_>) -> Option<usize> {
         if self.page == Page::Defaults && self.autostart_picker {
             let q = self.autostart_query.to_lowercase();
@@ -3090,7 +4216,13 @@ impl Panel {
             Some(c.system.apps.iter().filter(|a| app_matches(a, &q)).count())
         } else if self.page == Page::DateTime && self.zone_picker {
             let q = self.zone_query.to_lowercase();
-            Some(c.system.zones.iter().filter(|z| zone_matches(z, &q)).count())
+            Some(
+                c.system
+                    .zones
+                    .iter()
+                    .filter(|z| zone_matches(z, &q))
+                    .count(),
+            )
         } else {
             None
         }
@@ -3139,7 +4271,7 @@ impl Panel {
         let hc = crate::theme::high_contrast();
         let (ox, oy) = origin;
         let (w, h) = size;
-        let side = side_width(w);
+        let side = side_width(w, self.page);
         let sidebar = if dark {
             rgba(46, 46, 50, 255)
         } else {
@@ -3175,19 +4307,67 @@ impl Panel {
             }
         }
         // Unified toolbar: scrolled content slides under it.
-        fill_rounded_rect(pm, ox + side, oy - top + 12.0, w - side, top + TOOLBAR_CLIP - 12.0, 0.0, p.window_bg);
-        fill_rounded_rect(pm, ox + side, oy - top, w - side, 24.0, crate::theme::WINDOW_CORNER_RADIUS, p.window_bg);
+        fill_rounded_rect(
+            pm,
+            ox + side,
+            oy - top + 12.0,
+            w - side,
+            top + TOOLBAR_CLIP - 12.0,
+            0.0,
+            p.window_bg,
+        );
+        fill_rounded_rect(
+            pm,
+            ox + side,
+            oy - top,
+            w - side,
+            24.0,
+            crate::theme::WINDOW_CORNER_RADIUS,
+            p.window_bg,
+        );
         if self.scroll > 0.0 {
-            stroke_line(pm, ox + side, oy + TOOLBAR_CLIP, ox + w, oy + TOOLBAR_CLIP, if hc { 1.0 } else { 0.5 }, p.separator);
+            stroke_line(
+                pm,
+                ox + side,
+                oy + TOOLBAR_CLIP,
+                ox + w,
+                oy + TOOLBAR_CLIP,
+                if hc { 1.0 } else { 0.5 },
+                p.separator,
+            );
         }
-        fonts.draw_text(pm, self.page.title(), ox + side + 20.0, oy - top + 11.0, 15.0, p.text, true);
+        fonts.draw_text(
+            pm,
+            self.page.title(),
+            ox + side + 20.0,
+            oy - top + 11.0,
+            15.0,
+            p.text,
+            true,
+        );
         if self.keyboard_busy || c.system.busy {
-            fonts.draw_text_right(pm, "Применение…", ox + w - 20.0, oy - top + 13.0, 12.0, p.text_secondary, false);
+            fonts.draw_text_right(
+                pm,
+                "Применение…",
+                ox + w - 20.0,
+                oy - top + 13.0,
+                12.0,
+                p.text_secondary,
+                false,
+            );
         }
         for (i, control) in controls.iter().enumerate().filter(|(_, i)| i.fixed) {
             if let Style::Scrim(dim) = control.style {
                 if dim {
-                    fill_rounded_rect(pm, ox, oy - top, w, h + top, crate::theme::WINDOW_CORNER_RADIUS, rgba(0, 0, 0, if dark { 90 } else { 40 }));
+                    fill_rounded_rect(
+                        pm,
+                        ox,
+                        oy - top,
+                        w,
+                        h + top,
+                        crate::theme::WINDOW_CORNER_RADIUS,
+                        rgba(0, 0, 0, if dark { 90 } else { 40 }),
+                    );
                 }
                 continue;
             }
@@ -3201,38 +4381,117 @@ impl Panel {
             let max_off = total - 8;
             let offset = self.picker_offset(total);
             let thumb_y = oy + 88.0 + (track_h - thumb_h) * (offset as f32 / max_off as f32);
-            fill_rounded_rect(pm, ox + sx + sw - 10.0, thumb_y, 3.5, thumb_h, 1.75, with_alpha(p.text_secondary, 0.45));
+            fill_rounded_rect(
+                pm,
+                ox + sx + sw - 10.0,
+                thumb_y,
+                3.5,
+                thumb_h,
+                1.75,
+                with_alpha(p.text_secondary, 0.45),
+            );
         }
     }
     /// The applied wallpaper on a small monitor (menu bar and Dock marks over the real
     /// picture) and what is known about it: size, format, weight, average colour.
-    fn paint_wallpaper_card(&self, pm: &mut PixmapMut, fonts: &mut FontSystem, control: &Control, r: R, c: &Context<'_>) {
+    fn paint_wallpaper_card(
+        &self,
+        pm: &mut PixmapMut,
+        fonts: &mut FontSystem,
+        control: &Control,
+        r: R,
+        c: &Context<'_>,
+    ) {
         let p = palette();
         let dark = appearance() == Appearance::Dark;
         let hc = crate::theme::high_contrast();
-        fill_rounded_rect(pm, r.x, r.y, r.w, r.h, 12.0, if dark { rgba(255, 255, 255, if hc { 24 } else { 13 }) } else { rgba(0, 0, 0, if hc { 18 } else { 10 }) });
+        fill_rounded_rect(
+            pm,
+            r.x,
+            r.y,
+            r.w,
+            r.h,
+            12.0,
+            if dark {
+                rgba(255, 255, 255, if hc { 24 } else { 13 })
+            } else {
+                rgba(0, 0, 0, if hc { 18 } else { 10 })
+            },
+        );
         let preview = &c.wallpaper_preview;
         let geo = wallpaper_card(r, preview);
         let s = geo.screen;
         // Monitor: bezel, picture, stand
-        fill_rounded_rect(pm, s.x - 5.0, s.y - 5.0, s.w + 10.0, s.h + 10.0, 9.0, if dark { rgba(12, 12, 14, 255) } else { rgba(34, 34, 38, 255) });
+        fill_rounded_rect(
+            pm,
+            s.x - 5.0,
+            s.y - 5.0,
+            s.w + 10.0,
+            s.h + 10.0,
+            9.0,
+            if dark {
+                rgba(12, 12, 14, 255)
+            } else {
+                rgba(34, 34, 38, 255)
+            },
+        );
         match &preview.thumb {
             Some(thumb) => crate::wallpaper::paint_pixmap_rounded(pm, thumb, s, 4.5),
             None => {
                 fill_rounded_rect(pm, s.x, s.y, s.w, s.h, 4.5, rgba(40, 40, 46, 255));
-                fonts.draw_text_clipped_centered(pm, "Подготовка…", s.x + s.w / 2.0, s.y + s.h / 2.0 - 7.0, s.w - 16.0, 11.0, rgba(255, 255, 255, 150), false);
+                fonts.draw_text_clipped_centered(
+                    pm,
+                    "Подготовка…",
+                    s.x + s.w / 2.0,
+                    s.y + s.h / 2.0 - 7.0,
+                    s.w - 16.0,
+                    11.0,
+                    rgba(255, 255, 255, 150),
+                    false,
+                );
             }
         }
-        let ink = if preview.bar_dark { rgba(255, 255, 255, 210) } else { rgba(0, 0, 0, 170) };
+        let ink = if preview.bar_dark {
+            rgba(255, 255, 255, 210)
+        } else {
+            rgba(0, 0, 0, 170)
+        };
         // Menu bar marks: logo, menus, clock
         fill_circle(pm, s.x + 8.0, s.y + 5.5, 2.0, ink);
         for (i, w) in [14.0, 10.0, 12.0].into_iter().enumerate() {
-            fill_rounded_rect(pm, s.x + 14.0 + i as f32 * 17.0, s.y + 4.5, w, 2.0, 1.0, with_alpha(ink, 0.8));
+            fill_rounded_rect(
+                pm,
+                s.x + 14.0 + i as f32 * 17.0,
+                s.y + 4.5,
+                w,
+                2.0,
+                1.0,
+                with_alpha(ink, 0.8),
+            );
         }
-        fill_rounded_rect(pm, s.x + s.w - 26.0, s.y + 4.5, 20.0, 2.0, 1.0, with_alpha(ink, 0.8));
+        fill_rounded_rect(
+            pm,
+            s.x + s.w - 26.0,
+            s.y + 4.5,
+            20.0,
+            2.0,
+            1.0,
+            with_alpha(ink, 0.8),
+        );
         // Dock on its real edge
-        let glass = if preview.bar_dark { rgba(255, 255, 255, 60) } else { rgba(255, 255, 255, 120) };
-        let tiles = [rgba(70, 160, 255, 255), rgba(255, 170, 60, 255), rgba(90, 210, 120, 255), rgba(255, 95, 110, 255), rgba(170, 120, 255, 255), rgba(230, 230, 235, 255)];
+        let glass = if preview.bar_dark {
+            rgba(255, 255, 255, 60)
+        } else {
+            rgba(255, 255, 255, 120)
+        };
+        let tiles = [
+            rgba(70, 160, 255, 255),
+            rgba(255, 170, 60, 255),
+            rgba(90, 210, 120, 255),
+            rgba(255, 95, 110, 255),
+            rgba(170, 120, 255, 255),
+            rgba(230, 230, 235, 255),
+        ];
         let (t, gap) = (5.0, 3.0);
         let len = tiles.len() as f32 * (t + gap) + gap;
         match crate::theme::dock_edge() {
@@ -3240,28 +4499,76 @@ impl Panel {
                 let (dx, dy) = (s.x + (s.w - len) / 2.0, s.y + s.h - t - 2.0 * gap - 3.0);
                 fill_rounded_rect(pm, dx, dy, len, t + 2.0 * gap, 3.5, glass);
                 for (i, col) in tiles.iter().enumerate() {
-                    fill_rounded_rect(pm, dx + gap + i as f32 * (t + gap), dy + gap, t, t, 1.5, *col);
+                    fill_rounded_rect(
+                        pm,
+                        dx + gap + i as f32 * (t + gap),
+                        dy + gap,
+                        t,
+                        t,
+                        1.5,
+                        *col,
+                    );
                 }
             }
             edge => {
-                let dx = if edge == crate::theme::DockEdge::Left { s.x + 3.0 } else { s.x + s.w - t - 2.0 * gap - 3.0 };
+                let dx = if edge == crate::theme::DockEdge::Left {
+                    s.x + 3.0
+                } else {
+                    s.x + s.w - t - 2.0 * gap - 3.0
+                };
                 let dy = s.y + (s.h - len) / 2.0 + 4.0;
                 fill_rounded_rect(pm, dx, dy, t + 2.0 * gap, len, 3.5, glass);
                 for (i, col) in tiles.iter().enumerate() {
-                    fill_rounded_rect(pm, dx + gap, dy + gap + i as f32 * (t + gap), t, t, 1.5, *col);
+                    fill_rounded_rect(
+                        pm,
+                        dx + gap,
+                        dy + gap + i as f32 * (t + gap),
+                        t,
+                        t,
+                        1.5,
+                        *col,
+                    );
                 }
             }
         }
         let cx = s.x + s.w / 2.0;
-        fill_rounded_rect(pm, cx - 9.0, s.y + s.h + 5.0, 18.0, 9.0, 0.0, p.text_tertiary);
-        fill_rounded_rect(pm, cx - 30.0, s.y + s.h + 13.0, 60.0, 4.0, 2.0, p.text_tertiary);
+        fill_rounded_rect(
+            pm,
+            cx - 9.0,
+            s.y + s.h + 5.0,
+            18.0,
+            9.0,
+            0.0,
+            p.text_tertiary,
+        );
+        fill_rounded_rect(
+            pm,
+            cx - 30.0,
+            s.y + s.h + 13.0,
+            60.0,
+            4.0,
+            2.0,
+            p.text_tertiary,
+        );
         // Facts
         let info = geo.info;
-        fonts.draw_text_clipped(pm, &control.label, info.x, info.y + 2.0, info.w, 15.0, p.text, true);
+        fonts.draw_text_clipped(
+            pm,
+            &control.label,
+            info.x,
+            info.y + 2.0,
+            info.w,
+            15.0,
+            p.text,
+            true,
+        );
         let kind = match c.wallpaper_image {
             Some(crate::wallpaper::ImageSource::Bundled(_)) => "Коллекция Пёрышка".to_string(),
             Some(crate::wallpaper::ImageSource::File(path)) => {
-                let dir = path.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+                let dir = path
+                    .parent()
+                    .map(|d| d.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 let home = std::env::var("HOME").unwrap_or_default();
                 match dir.strip_prefix(&home) {
                     Some(rest) if !home.is_empty() => format!("~{rest}"),
@@ -3271,7 +4578,15 @@ impl Panel {
             None => "Градиент, рисуется под экран".to_string(),
         };
         let kind = fonts.ellipsize(&kind, info.w, 12.0, false);
-        fonts.draw_text(pm, &kind, info.x, info.y + 24.0, 12.0, p.text_secondary, false);
+        fonts.draw_text(
+            pm,
+            &kind,
+            info.x,
+            info.y + 24.0,
+            12.0,
+            p.text_secondary,
+            false,
+        );
         let mut chips: Vec<String> = Vec::new();
         match (&preview.info, c.wallpaper_image) {
             (Some(i), Some(_)) => {
@@ -3288,30 +4603,96 @@ impl Panel {
             }
         }
         let (mut chip_x, chip_y) = (info.x, info.y + 48.0);
-        let chip_fill = if dark { rgba(255, 255, 255, 20) } else { rgba(0, 0, 0, 12) };
+        let chip_fill = if dark {
+            rgba(255, 255, 255, 20)
+        } else {
+            rgba(0, 0, 0, 12)
+        };
         for chip in &chips {
             let w = fonts.measure_text(chip, 11.0, true) + 16.0;
             if chip_x + w > info.x + info.w {
                 break;
             }
             fill_rounded_rect(pm, chip_x, chip_y, w, 20.0, 10.0, chip_fill);
-            fonts.draw_text(pm, chip, chip_x + 8.0, chip_y + 3.5, 11.0, p.text_secondary, true);
+            fonts.draw_text(
+                pm,
+                chip,
+                chip_x + 8.0,
+                chip_y + 3.5,
+                11.0,
+                p.text_secondary,
+                true,
+            );
             chip_x += w + 6.0;
         }
         if preview.thumb.is_some() {
             let [ar, ag, ab] = preview.average;
             let y = info.y + 80.0;
             fill_circle(pm, info.x + 7.0, y + 7.0, 6.5, rgba(ar, ag, ab, 255));
-            stroke_circle(pm, info.x + 7.0, y + 7.0, 6.5, 1.0, if dark { rgba(255, 255, 255, 60) } else { rgba(0, 0, 0, 40) });
-            fonts.draw_text_clipped(pm, &format!("Основной цвет #{ar:02X}{ag:02X}{ab:02X}"), info.x + 20.0, y, info.w - 20.0, 12.0, p.text_secondary, false);
-            let bar = if preview.bar_dark { "Меню: светлый текст" } else { "Меню: тёмный текст" };
-            fonts.draw_text_clipped(pm, bar, info.x + 20.0, y + 20.0, info.w - 20.0, 12.0, p.text_secondary, false);
+            stroke_circle(
+                pm,
+                info.x + 7.0,
+                y + 7.0,
+                6.5,
+                1.0,
+                if dark {
+                    rgba(255, 255, 255, 60)
+                } else {
+                    rgba(0, 0, 0, 40)
+                },
+            );
+            fonts.draw_text_clipped(
+                pm,
+                &format!("Основной цвет #{ar:02X}{ag:02X}{ab:02X}"),
+                info.x + 20.0,
+                y,
+                info.w - 20.0,
+                12.0,
+                p.text_secondary,
+                false,
+            );
+            let bar = if preview.bar_dark {
+                "Меню: светлый текст"
+            } else {
+                "Меню: тёмный текст"
+            };
+            fonts.draw_text_clipped(
+                pm,
+                bar,
+                info.x + 20.0,
+                y + 20.0,
+                info.w - 20.0,
+                12.0,
+                p.text_secondary,
+                false,
+            );
             // Tiny menu-bar glyph: a strip with text marks in the chosen ink
             let (gx, gy) = (info.x, y + 21.5);
-            let back = if preview.bar_dark { rgba(30, 30, 36, 255) } else { rgba(240, 240, 244, 255) };
+            let back = if preview.bar_dark {
+                rgba(30, 30, 36, 255)
+            } else {
+                rgba(240, 240, 244, 255)
+            };
             fill_rounded_rect(pm, gx, gy, 14.0, 11.0, 3.0, back);
-            stroke_rounded_rect(pm, gx, gy, 14.0, 11.0, 3.0, 1.0, if dark { rgba(255, 255, 255, 60) } else { rgba(0, 0, 0, 40) });
-            let ink = if preview.bar_dark { rgba(255, 255, 255, 235) } else { rgba(0, 0, 0, 210) };
+            stroke_rounded_rect(
+                pm,
+                gx,
+                gy,
+                14.0,
+                11.0,
+                3.0,
+                1.0,
+                if dark {
+                    rgba(255, 255, 255, 60)
+                } else {
+                    rgba(0, 0, 0, 40)
+                },
+            );
+            let ink = if preview.bar_dark {
+                rgba(255, 255, 255, 235)
+            } else {
+                rgba(0, 0, 0, 210)
+            };
             fill_rounded_rect(pm, gx + 3.0, gy + 3.0, 8.0, 1.6, 0.8, ink);
             fill_rounded_rect(pm, gx + 3.0, gy + 6.4, 5.0, 1.6, 0.8, ink);
         }
@@ -3328,7 +4709,11 @@ impl Panel {
         let p = palette();
         let dark = appearance() == Appearance::Dark;
         let hc = crate::theme::high_contrast();
-        let hover_fill = if dark { rgba(255, 255, 255, if hc { 28 } else { 18 }) } else { rgba(0, 0, 0, if hc { 20 } else { 12 }) };
+        let hover_fill = if dark {
+            rgba(255, 255, 255, if hc { 28 } else { 18 })
+        } else {
+            rgba(0, 0, 0, if hc { 20 } else { 12 })
+        };
         let group_fill = if dark {
             rgba(255, 255, 255, if hc { 24 } else { 13 })
         } else {
@@ -3343,12 +4728,31 @@ impl Panel {
         let r = R::new(r.x + ox, r.y + oy, r.w, r.h);
         let interactive = !matches!(
             control.style,
-            Style::Row | Style::Group | Style::Header | Style::Footer | Style::Hero(_) | Style::Display | Style::WallpaperCard | Style::Sheet | Style::Menu | Style::Banner(_) | Style::Track | Style::Scrim(_)
+            Style::Row
+                | Style::Group
+                | Style::Header
+                | Style::Footer
+                | Style::Hero(_)
+                | Style::DisplayLegend { .. }
+                | Style::WallpaperCard
+                | Style::Sheet
+                | Style::Menu
+                | Style::Banner(_)
+                | Style::Track
+                | Style::Scrim(_)
         );
         let disabled = interactive && control.action.is_none();
         let fg = if disabled { p.text_tertiary } else { p.text };
         if control.divider {
-            stroke_line(pm, r.x + 14.0, r.y, r.x + r.w - 14.0, r.y, if hc { 1.0 } else { 0.5 }, p.separator);
+            stroke_line(
+                pm,
+                r.x + 14.0,
+                r.y,
+                r.x + r.w - 14.0,
+                r.y,
+                if hc { 1.0 } else { 0.5 },
+                p.separator,
+            );
         }
         // Label/detail block of a form row.
         let row_text = |pm: &mut PixmapMut, fonts: &mut FontSystem, reserve: f32| {
@@ -3362,9 +4766,27 @@ impl Panel {
             } else {
                 (r.y + r.h / 2.0 - 15.0, r.y + r.h / 2.0 + 2.0)
             };
-            fonts.draw_text_clipped(pm, &control.label, r.x + 14.0, ly, r.w - 28.0 - reserve, 13.0, fg, false);
+            fonts.draw_text_clipped(
+                pm,
+                &control.label,
+                r.x + 14.0,
+                ly,
+                r.w - 28.0 - reserve,
+                13.0,
+                fg,
+                false,
+            );
             if !control.detail.is_empty() {
-                fonts.draw_text_clipped(pm, &control.detail, r.x + 14.0, dy, r.w - 28.0 - reserve, 11.0, p.text_secondary, false);
+                fonts.draw_text_clipped(
+                    pm,
+                    &control.detail,
+                    r.x + 14.0,
+                    dy,
+                    r.w - 28.0 - reserve,
+                    11.0,
+                    p.text_secondary,
+                    false,
+                );
             }
         };
         match control.style {
@@ -3389,56 +4811,322 @@ impl Panel {
             Style::Hero(page) => {
                 fill_rounded_rect(pm, r.x, r.y, r.w, r.h, 12.0, group_fill);
                 if hc {
-                    stroke_rounded_rect(pm, r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0, 12.0, 1.0, p.separator);
+                    stroke_rounded_rect(
+                        pm,
+                        r.x + 0.5,
+                        r.y + 0.5,
+                        r.w - 1.0,
+                        r.h - 1.0,
+                        12.0,
+                        1.0,
+                        p.separator,
+                    );
                 }
                 draw_page_icon(pm, page, r.x + 14.0, r.y + 14.0, 44.0);
-                fonts.draw_text_clipped(pm, &control.label, r.x + 72.0, r.y + 17.0, r.w - 86.0, 15.0, p.text, true);
-                fonts.draw_text_clipped(pm, &control.detail, r.x + 72.0, r.y + 40.0, r.w - 86.0, 12.0, p.text_secondary, false);
+                fonts.draw_text_clipped(
+                    pm,
+                    &control.label,
+                    r.x + 72.0,
+                    r.y + 17.0,
+                    r.w - 86.0,
+                    15.0,
+                    p.text,
+                    true,
+                );
+                fonts.draw_text_clipped(
+                    pm,
+                    &control.detail,
+                    r.x + 72.0,
+                    r.y + 40.0,
+                    r.w - 86.0,
+                    12.0,
+                    p.text_secondary,
+                    false,
+                );
             }
-            Style::Display => {
-                fill_rounded_rect(pm, r.x, r.y, r.w, r.h, 12.0, group_fill);
-                if hc {
-                    stroke_rounded_rect(pm, r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0, 12.0, 1.0, p.separator);
-                }
-                let (mw, mh) = (150.0, 88.0);
-                let mx = r.x + (r.w - mw) / 2.0;
-                let my = r.y + 16.0;
-                fill_rounded_rect(pm, mx, my, mw, mh, 7.0, if dark { rgba(20, 20, 22, 255) } else { rgba(40, 40, 44, 255) });
-                let (top, bottom) = match c.wallpaper {
-                    WallpaperTheme::TahoeNight | WallpaperTheme::SequoiaMidnight => (rgba(48, 57, 96, 255), rgba(78, 51, 88, 255)),
-                    _ => (rgba(150, 205, 245, 255), rgba(240, 195, 185, 255)),
+            Style::Display {
+                active,
+                selected,
+                primary,
+                number,
+            } => {
+                let inset = if active {
+                    2.0_f32.min(r.w.min(r.h) / 6.0)
+                } else {
+                    0.0
                 };
-                if let Some(thumb) = &c.wallpaper_preview.thumb {
-                    crate::wallpaper::paint_pixmap_rounded(pm, thumb, R::new(mx + 4.0, my + 4.0, mw - 8.0, mh - 8.0), 4.0);
-                } else if let Some(path) = rounded_rect_path(mx + 4.0, my + 4.0, mw - 8.0, mh - 8.0, 4.0) {
-                    fill_path_gradient(pm, &path, my, my + mh, top, bottom);
+                let tile = R::new(
+                    r.x + inset,
+                    r.y + inset,
+                    r.w - inset * 2.0,
+                    r.h - inset * 2.0,
+                );
+                let radius = 8.0_f32.min(tile.w.min(tile.h) / 3.0);
+                let fill = if selected {
+                    p.accent
+                } else if active {
+                    rgba(40, 40, 46, 255)
+                } else if hover {
+                    hover_fill
+                } else {
+                    group_fill
+                };
+                fill_rounded_rect(pm, tile.x, tile.y, tile.w, tile.h, radius, fill);
+                if active && tile.w > 8.0 && tile.h > 8.0 {
+                    let border = if selected { 3.0 } else { 2.0 };
+                    let screen = R::new(
+                        tile.x + border,
+                        tile.y + border,
+                        tile.w - 2.0 * border,
+                        tile.h - 2.0 * border,
+                    );
+                    if let Some(thumb) = &c.wallpaper_preview.thumb {
+                        crate::wallpaper::paint_pixmap_rounded(
+                            pm,
+                            thumb,
+                            screen,
+                            (radius - border).max(1.0),
+                        );
+                    } else if let Some(path) = rounded_rect_path(
+                        screen.x,
+                        screen.y,
+                        screen.w,
+                        screen.h,
+                        (radius - border).max(1.0),
+                    ) {
+                        let top = rgba(115, 174, 231, 255);
+                        let bottom = rgba(201, 168, 204, 255);
+                        fill_path_gradient(pm, &path, screen.y, screen.y + screen.h, top, bottom);
+                    }
+                    if hover && !selected {
+                        fill_rounded_rect(
+                            pm,
+                            screen.x,
+                            screen.y,
+                            screen.w,
+                            screen.h,
+                            (radius - border).max(1.0),
+                            rgba(255, 255, 255, 38),
+                        );
+                    }
+                    if primary {
+                        fill_rounded_rect(
+                            pm,
+                            screen.x + 3.0,
+                            screen.y + 3.0,
+                            screen.w - 6.0,
+                            3.0,
+                            1.5,
+                            rgba(255, 255, 255, 220),
+                        );
+                    }
                 }
-                fill_rounded_rect(pm, mx + mw / 2.0 - 4.0, my + mh, 8.0, 10.0, 0.0, p.text_tertiary);
-                fill_rounded_rect(pm, mx + mw / 2.0 - 26.0, my + mh + 9.0, 52.0, 4.0, 2.0, p.text_tertiary);
-                fonts.draw_text_clipped_centered(pm, &control.label, r.x + r.w / 2.0, r.y + 128.0, r.w - 28.0, 13.0, p.text, true);
-                fonts.draw_text_clipped_centered(pm, &control.detail, r.x + r.w / 2.0, r.y + 147.0, r.w - 28.0, 11.0, p.text_secondary, false);
+                if !active && hc && !selected {
+                    stroke_rounded_rect(
+                        pm,
+                        tile.x + 0.5,
+                        tile.y + 0.5,
+                        tile.w - 1.0,
+                        tile.h - 1.0,
+                        radius,
+                        1.0,
+                        p.separator,
+                    );
+                }
+                if tile.w >= 25.0 && tile.h >= 16.0 {
+                    let label = if let Some(number) = number {
+                        let numbered = format!("{number} · {}", control.label);
+                        if fonts.measure_raw(&numbered, 11.0, true) <= tile.w - 14.0 {
+                            std::borrow::Cow::Owned(numbered)
+                        } else {
+                            std::borrow::Cow::Owned(number.to_string())
+                        }
+                    } else {
+                        std::borrow::Cow::Borrowed(control.label.as_str())
+                    };
+                    let detail_w = fonts.measure_text(&control.detail, 11.0, false);
+                    let with_detail =
+                        !control.detail.is_empty() && tile.h >= 40.0 && detail_w <= tile.w - 14.0;
+                    let label_y = tile.y + tile.h * 0.5 - if with_detail { 14.0 } else { 6.0 };
+                    let label_color = if active {
+                        rgba(255, 255, 255, 255)
+                    } else if selected {
+                        p.on_accent
+                    } else {
+                        p.text
+                    };
+                    if active {
+                        let label_w = fonts.measure_raw(&label, 11.0, true);
+                        let detail_w = if with_detail { detail_w } else { 0.0 };
+                        let pill_w = (label_w.max(detail_w) + 14.0).min(tile.w - 8.0);
+                        fill_rounded_rect(
+                            pm,
+                            tile.x + (tile.w - pill_w) / 2.0,
+                            label_y - 3.0,
+                            pill_w,
+                            if with_detail { 31.0 } else { 17.0 },
+                            5.0,
+                            rgba(26, 30, 45, 205),
+                        );
+                    }
+                    fonts.draw_text_clipped_centered(
+                        pm,
+                        &label,
+                        tile.x + tile.w / 2.0,
+                        label_y,
+                        tile.w - 12.0,
+                        11.0,
+                        label_color,
+                        true,
+                    );
+                    if with_detail {
+                        let detail_color = if active || selected {
+                            label_color
+                        } else {
+                            p.text_secondary
+                        };
+                        fonts.draw_text_clipped_centered(
+                            pm,
+                            &control.detail,
+                            tile.x + tile.w / 2.0,
+                            label_y + 15.0,
+                            tile.w - 12.0,
+                            11.0,
+                            detail_color,
+                            false,
+                        );
+                    }
+                } else if let Some(number) = number {
+                    let size = (tile.w * 0.6).min(tile.h * 0.72).min(10.0);
+                    if size >= 5.0 {
+                        fonts.draw_text_centered(
+                            pm,
+                            &number.to_string(),
+                            tile.x + tile.w / 2.0,
+                            tile.y + (tile.h - size) / 2.0,
+                            size,
+                            rgba(255, 255, 255, 255),
+                            true,
+                        );
+                    }
+                }
+            }
+            Style::DisplayLegend {
+                number,
+                selected,
+                primary,
+            } => {
+                let center_y = r.y + r.h / 2.0;
+                fill_rounded_rect(
+                    pm,
+                    r.x + 6.0,
+                    center_y - 9.0,
+                    18.0,
+                    18.0,
+                    9.0,
+                    if selected { p.accent } else { push_fill },
+                );
+                fonts.draw_text_centered(
+                    pm,
+                    &number.to_string(),
+                    r.x + 15.0,
+                    center_y - 6.0,
+                    11.0,
+                    if selected { p.on_accent } else { p.text },
+                    true,
+                );
+                let name_x = r.x + 30.0;
+                let name_width = r.w - 34.0;
+                let name = &control.label;
+                let shortened = if fonts.measure_raw(name, 11.0, selected) > name_width {
+                    name.char_indices().nth(3).and_then(|(end, _)| {
+                        name.char_indices()
+                            .skip(3)
+                            .map(|(at, _)| format!("{}…{}", &name[..end], &name[at..]))
+                            .find(|candidate| {
+                                fonts.measure_raw(candidate, 11.0, selected) <= name_width
+                            })
+                    })
+                } else {
+                    None
+                };
+                fonts.draw_text_clipped(
+                    pm,
+                    shortened.as_deref().unwrap_or(name),
+                    name_x,
+                    r.y + if primary { 0.0 } else { 6.0 },
+                    name_width,
+                    11.0,
+                    p.text,
+                    selected,
+                );
+                if primary {
+                    fonts.draw_text_clipped(
+                        pm,
+                        &control.detail,
+                        name_x,
+                        r.y + 13.0,
+                        r.w - 34.0,
+                        10.0,
+                        p.text_secondary,
+                        false,
+                    );
+                }
             }
             Style::Header => {
                 fonts.draw_text_clipped(pm, &control.label, r.x, r.y, r.w, 13.0, p.text, true);
             }
             Style::Footer => {
-                for (i, line) in fonts.wrap_two_lines(&control.label, r.w, 11.0, false).iter().enumerate() {
-                    fonts.draw_text(pm, line, r.x, r.y + i as f32 * 15.0, 11.0, p.text_secondary, false);
+                for (i, line) in fonts
+                    .wrap_two_lines(&control.label, r.w, 11.0, false)
+                    .iter()
+                    .enumerate()
+                {
+                    fonts.draw_text(
+                        pm,
+                        line,
+                        r.x,
+                        r.y + i as f32 * 15.0,
+                        11.0,
+                        p.text_secondary,
+                        false,
+                    );
                 }
             }
             Style::Group => {
                 fill_rounded_rect(pm, r.x, r.y, r.w, r.h, 12.0, group_fill);
                 if hc {
-                    stroke_rounded_rect(pm, r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0, 12.0, 1.0, p.separator);
+                    stroke_rounded_rect(
+                        pm,
+                        r.x + 0.5,
+                        r.y + 0.5,
+                        r.w - 1.0,
+                        r.h - 1.0,
+                        12.0,
+                        1.0,
+                        p.separator,
+                    );
                 }
             }
             Style::Row => {
                 let clickable = control.action.is_some();
                 if hover && clickable {
-                    fill_rounded_rect(pm, r.x + 4.0, r.y + 3.0, r.w - 8.0, r.h - 6.0, 9.0, hover_fill);
+                    fill_rounded_rect(
+                        pm,
+                        r.x + 4.0,
+                        r.y + 3.0,
+                        r.w - 8.0,
+                        r.h - 6.0,
+                        9.0,
+                        hover_fill,
+                    );
                 }
                 // Rows that open a window or a sheet carry a disclosure chevron, as in macOS.
-                if clickable && control.value.is_empty() && control.right_reserve == 0.0 && control.label.ends_with('…') {
+                if clickable
+                    && control.value.is_empty()
+                    && control.right_reserve == 0.0
+                    && control.label.ends_with('…')
+                {
                     let (cx, cy) = (r.x + r.w - 18.0, r.y + r.h / 2.0);
                     stroke_line(pm, cx - 2.5, cy - 4.5, cx + 2.0, cy, 1.5, p.text_tertiary);
                     stroke_line(pm, cx + 2.0, cy, cx - 2.5, cy + 4.5, 1.5, p.text_tertiary);
@@ -3446,18 +5134,37 @@ impl Panel {
                 let reserve = if control.value.is_empty() {
                     control.right_reserve
                 } else {
-                    (fonts.measure_text(&control.value, 13.0, false).min(r.w * 0.55) + 12.0)
+                    (fonts
+                        .measure_text(&control.value, 13.0, false)
+                        .min(r.w * 0.55)
+                        + 12.0)
                         .max(control.right_reserve)
                 };
                 row_text(pm, fonts, reserve);
                 if !control.value.is_empty() {
                     let value = fonts.ellipsize(&control.value, r.w * 0.55, 13.0, false);
-                    fonts.draw_text_right(pm, &value, r.x + r.w - 14.0, r.y + (r.h - 13.0) / 2.0 - 1.0, 13.0, p.text_secondary, false);
+                    fonts.draw_text_right(
+                        pm,
+                        &value,
+                        r.x + r.w - 14.0,
+                        r.y + (r.h - 13.0) / 2.0 - 1.0,
+                        13.0,
+                        p.text_secondary,
+                        false,
+                    );
                 }
             }
             Style::Toggle(on) => {
                 if hover && !disabled {
-                    fill_rounded_rect(pm, r.x + 4.0, r.y + 3.0, r.w - 8.0, r.h - 6.0, 9.0, hover_fill);
+                    fill_rounded_rect(
+                        pm,
+                        r.x + 4.0,
+                        r.y + 3.0,
+                        r.w - 8.0,
+                        r.h - 6.0,
+                        9.0,
+                        hover_fill,
+                    );
                 }
                 row_text(pm, fonts, 60.0);
                 draw_switch(pm, r.x + r.w - 54.0, r.y + (r.h - 24.0) / 2.0, on, disabled);
@@ -3467,36 +5174,97 @@ impl Panel {
             }
             Style::Choice => {
                 if hover && !disabled {
-                    fill_rounded_rect(pm, r.x + 4.0, r.y + 3.0, r.w - 8.0, r.h - 6.0, 9.0, hover_fill);
+                    fill_rounded_rect(
+                        pm,
+                        r.x + 4.0,
+                        r.y + 3.0,
+                        r.w - 8.0,
+                        r.h - 6.0,
+                        9.0,
+                        hover_fill,
+                    );
                 }
                 let value = fonts.ellipsize(&control.value, r.w * 0.5, 13.0, false);
                 let vw = fonts.measure_text(&value, 13.0, false);
                 row_text(pm, fonts, vw + 34.0);
                 let right = r.x + r.w - 14.0;
                 let cy = r.y + r.h / 2.0;
-                fonts.draw_text_right(pm, &value, right - 18.0, cy - 7.5, 13.0, if disabled { p.text_tertiary } else { p.text_secondary }, false);
-                draw_chevrons(pm, right - 5.0, cy, if disabled { p.text_tertiary } else { p.text_secondary });
+                fonts.draw_text_right(
+                    pm,
+                    &value,
+                    right - 18.0,
+                    cy - 7.5,
+                    13.0,
+                    if disabled {
+                        p.text_tertiary
+                    } else {
+                        p.text_secondary
+                    },
+                    false,
+                );
+                draw_chevrons(
+                    pm,
+                    right - 5.0,
+                    cy,
+                    if disabled {
+                        p.text_tertiary
+                    } else {
+                        p.text_secondary
+                    },
+                );
             }
             Style::Check(selected) => {
                 if hover && !disabled && !selected {
-                    fill_rounded_rect(pm, r.x + 4.0, r.y + 3.0, r.w - 8.0, r.h - 6.0, 9.0, hover_fill);
+                    fill_rounded_rect(
+                        pm,
+                        r.x + 4.0,
+                        r.y + 3.0,
+                        r.w - 8.0,
+                        r.h - 6.0,
+                        9.0,
+                        hover_fill,
+                    );
                 }
                 row_text(pm, fonts, 30.0);
                 if selected {
                     let cy = r.y + r.h / 2.0;
-                    stroke_line(pm, r.x + r.w - 27.0, cy, r.x + r.w - 22.5, cy + 4.5, 2.0, p.accent);
-                    stroke_line(pm, r.x + r.w - 22.5, cy + 4.5, r.x + r.w - 15.0, cy - 5.0, 2.0, p.accent);
+                    stroke_line(
+                        pm,
+                        r.x + r.w - 27.0,
+                        cy,
+                        r.x + r.w - 22.5,
+                        cy + 4.5,
+                        2.0,
+                        p.accent,
+                    );
+                    stroke_line(
+                        pm,
+                        r.x + r.w - 22.5,
+                        cy + 4.5,
+                        r.x + r.w - 15.0,
+                        cy - 5.0,
+                        2.0,
+                        p.accent,
+                    );
                 }
             }
             Style::Track => {
-                fill_rounded_rect(pm, r.x, r.y, r.w, r.h, r.h / 2.0, if dark { rgba(255, 255, 255, if hc { 42 } else { 22 }) } else { rgba(0, 0, 0, if hc { 28 } else { 14 }) });
+                fill_rounded_rect(
+                    pm,
+                    r.x,
+                    r.y,
+                    r.w,
+                    r.h,
+                    r.h / 2.0,
+                    if dark {
+                        rgba(255, 255, 255, if hc { 42 } else { 22 })
+                    } else {
+                        rgba(0, 0, 0, if hc { 28 } else { 14 })
+                    },
+                );
             }
-            Style::Segment(selected) => {
+            Style::Segment(selected) | Style::DisplaySide { selected, .. } => {
                 if hover && !selected && !disabled {
-                    fill_rounded_rect(pm, r.x + 2.0, r.y + 2.0, r.w - 4.0, r.h - 4.0, (r.h - 4.0) / 2.0, hover_fill);
-                }
-                if selected {
-                    fill_rounded_rect(pm, r.x + 2.0, r.y + 2.5, r.w - 4.0, r.h - 4.0, (r.h - 4.0) / 2.0, rgba(0, 0, 0, 18));
                     fill_rounded_rect(
                         pm,
                         r.x + 2.0,
@@ -3504,14 +5272,55 @@ impl Panel {
                         r.w - 4.0,
                         r.h - 4.0,
                         (r.h - 4.0) / 2.0,
-                        if dark { rgba(110, 110, 116, 255) } else { rgba(255, 255, 255, 255) },
+                        hover_fill,
                     );
                 }
-                fonts.draw_text_clipped_centered(pm, &control.label, r.x + r.w / 2.0, r.y + (r.h - 12.0) / 2.0 - 1.0, r.w - 8.0, 12.0, fg, selected);
+                if selected {
+                    fill_rounded_rect(
+                        pm,
+                        r.x + 2.0,
+                        r.y + 2.5,
+                        r.w - 4.0,
+                        r.h - 4.0,
+                        (r.h - 4.0) / 2.0,
+                        rgba(0, 0, 0, 18),
+                    );
+                    fill_rounded_rect(
+                        pm,
+                        r.x + 2.0,
+                        r.y + 2.0,
+                        r.w - 4.0,
+                        r.h - 4.0,
+                        (r.h - 4.0) / 2.0,
+                        if dark {
+                            rgba(110, 110, 116, 255)
+                        } else {
+                            rgba(255, 255, 255, 255)
+                        },
+                    );
+                }
+                fonts.draw_text_clipped_centered(
+                    pm,
+                    &control.label,
+                    r.x + r.w / 2.0,
+                    r.y + (r.h - 12.0) / 2.0 - 1.0,
+                    r.w - 8.0,
+                    12.0,
+                    if matches!(control.style, Style::DisplaySide { selected: true, .. }) {
+                        p.text
+                    } else {
+                        fg
+                    },
+                    selected,
+                );
             }
             Style::Slider(value) | Style::Volume(value) => {
                 let (tx, tw, cy) = (r.x + 10.0, r.w - 20.0, r.y + 10.0);
-                let rail = if dark { rgba(255, 255, 255, 40) } else { rgba(0, 0, 0, 24) };
+                let rail = if dark {
+                    rgba(255, 255, 255, 40)
+                } else {
+                    rgba(0, 0, 0, 24)
+                };
                 for i in 0..=10 {
                     let x = tx + tw * i as f32 / 10.0;
                     fill_rounded_rect(pm, x - 0.75, cy + 7.0, 1.5, 4.0, 0.75, rail);
@@ -3523,18 +5332,59 @@ impl Panel {
                 fill_circle(pm, kx, cy, 10.0, rgba(255, 255, 255, 255));
                 stroke_circle(pm, kx, cy, 10.0, 0.5, rgba(0, 0, 0, 40));
                 if matches!(control.style, Style::Slider(_)) {
-                fonts.draw_text(pm, "Медленно", tx, r.y + 25.0, 11.0, p.text_secondary, false);
-                fonts.draw_text_right(pm, "Быстро", tx + tw, r.y + 25.0, 11.0, p.text_secondary, false);
+                    fonts.draw_text(
+                        pm,
+                        "Медленно",
+                        tx,
+                        r.y + 25.0,
+                        11.0,
+                        p.text_secondary,
+                        false,
+                    );
+                    fonts.draw_text_right(
+                        pm,
+                        "Быстро",
+                        tx + tw,
+                        r.y + 25.0,
+                        11.0,
+                        p.text_secondary,
+                        false,
+                    );
                 }
             }
             Style::Push(primary) => {
                 let fill = if primary { p.accent } else { push_fill };
-                fill_rounded_rect(pm, r.x, r.y, r.w, r.h, r.h / 2.0, if disabled { with_alpha(fill, 0.5) } else { fill });
+                fill_rounded_rect(
+                    pm,
+                    r.x,
+                    r.y,
+                    r.w,
+                    r.h,
+                    r.h / 2.0,
+                    if disabled {
+                        with_alpha(fill, 0.5)
+                    } else {
+                        fill
+                    },
+                );
                 if hc && !primary {
-                    stroke_rounded_rect(pm, r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0, r.h / 2.0, 1.0, p.separator);
+                    stroke_rounded_rect(
+                        pm,
+                        r.x + 0.5,
+                        r.y + 0.5,
+                        r.w - 1.0,
+                        r.h - 1.0,
+                        r.h / 2.0,
+                        1.0,
+                        p.separator,
+                    );
                 }
                 if hover && !disabled {
-                    let over = if primary { rgba(255, 255, 255, 36) } else { hover_fill };
+                    let over = if primary {
+                        rgba(255, 255, 255, 36)
+                    } else {
+                        hover_fill
+                    };
                     fill_rounded_rect(pm, r.x, r.y, r.w, r.h, r.h / 2.0, over);
                 }
                 fonts.draw_text_clipped_centered(
@@ -3551,40 +5401,147 @@ impl Panel {
             Style::Popup => {
                 fill_rounded_rect(pm, r.x, r.y, r.w, r.h, r.h / 2.0, push_fill);
                 if hc {
-                    stroke_rounded_rect(pm, r.x + 0.5, r.y + 0.5, r.w - 1.0, r.h - 1.0, r.h / 2.0, 1.0, p.separator);
+                    stroke_rounded_rect(
+                        pm,
+                        r.x + 0.5,
+                        r.y + 0.5,
+                        r.w - 1.0,
+                        r.h - 1.0,
+                        r.h / 2.0,
+                        1.0,
+                        p.separator,
+                    );
                 }
                 if hover && !disabled {
                     fill_rounded_rect(pm, r.x, r.y, r.w, r.h, r.h / 2.0, hover_fill);
                 }
-                fonts.draw_text_clipped(pm, &control.label, r.x + 12.0, r.y + (r.h - 13.0) / 2.0 - 1.0, r.w - 36.0, 13.0, fg, false);
-                draw_chevrons(pm, r.x + r.w - 16.0, r.y + r.h / 2.0, if disabled { p.text_tertiary } else { p.text_secondary });
+                fonts.draw_text_clipped(
+                    pm,
+                    &control.label,
+                    r.x + 12.0,
+                    r.y + (r.h - 13.0) / 2.0 - 1.0,
+                    r.w - 36.0,
+                    13.0,
+                    fg,
+                    false,
+                );
+                draw_chevrons(
+                    pm,
+                    r.x + r.w - 16.0,
+                    r.y + r.h / 2.0,
+                    if disabled {
+                        p.text_tertiary
+                    } else {
+                        p.text_secondary
+                    },
+                );
             }
             Style::Mini => {
                 if hover && !disabled {
                     fill_rounded_rect(pm, r.x, r.y, r.w, r.h, 6.0, hover_fill);
                 }
-                fonts.draw_text_centered(pm, &control.label, r.x + r.w / 2.0, r.y + (r.h - 16.0) / 2.0 - 1.0, 16.0, fg, false);
+                fonts.draw_text_centered(
+                    pm,
+                    &control.label,
+                    r.x + r.w / 2.0,
+                    r.y + (r.h - 16.0) / 2.0 - 1.0,
+                    16.0,
+                    fg,
+                    false,
+                );
             }
             Style::Source { badge, selected } => {
                 if hover && !selected && !disabled {
-                    fill_rounded_rect(pm, r.x + 6.0, r.y + 3.0, r.w - 12.0, r.h - 6.0, 8.0, hover_fill);
+                    fill_rounded_rect(
+                        pm,
+                        r.x + 6.0,
+                        r.y + 3.0,
+                        r.w - 12.0,
+                        r.h - 6.0,
+                        8.0,
+                        hover_fill,
+                    );
                 }
                 if selected {
-                    fill_rounded_rect(pm, r.x + 6.0, r.y + 3.0, r.w - 12.0, r.h - 6.0, 8.0, with_alpha(p.accent, if dark { 0.28 } else { 0.13 }));
+                    fill_rounded_rect(
+                        pm,
+                        r.x + 6.0,
+                        r.y + 3.0,
+                        r.w - 12.0,
+                        r.h - 6.0,
+                        8.0,
+                        with_alpha(p.accent, if dark { 0.28 } else { 0.13 }),
+                    );
                 }
-                draw_input_badge(pm, fonts, badge, r.x + 16.0, r.y + (r.h - 18.0) * 0.5, 24.0, 18.0, if disabled && !selected { p.text_tertiary } else { p.text });
-                fonts.draw_text_clipped(pm, &control.label, r.x + 50.0, r.y + (r.h - 13.0) * 0.5 - 1.0, r.w - 84.0, 13.0, if disabled && !selected { p.text_tertiary } else { p.text }, false);
+                draw_input_badge(
+                    pm,
+                    fonts,
+                    badge,
+                    r.x + 16.0,
+                    r.y + (r.h - 18.0) * 0.5,
+                    24.0,
+                    18.0,
+                    if disabled && !selected {
+                        p.text_tertiary
+                    } else {
+                        p.text
+                    },
+                );
+                fonts.draw_text_clipped(
+                    pm,
+                    &control.label,
+                    r.x + 50.0,
+                    r.y + (r.h - 13.0) * 0.5 - 1.0,
+                    r.w - 84.0,
+                    13.0,
+                    if disabled && !selected {
+                        p.text_tertiary
+                    } else {
+                        p.text
+                    },
+                    false,
+                );
                 if selected {
-                    fonts.draw_text_right(pm, "✓", r.x + r.w - 16.0, r.y + (r.h - 13.0) * 0.5 - 1.0, 13.0, p.accent, true);
+                    fonts.draw_text_right(
+                        pm,
+                        "✓",
+                        r.x + r.w - 16.0,
+                        r.y + (r.h - 13.0) * 0.5 - 1.0,
+                        13.0,
+                        p.accent,
+                        true,
+                    );
                 }
             }
             Style::Preview(dark_tile, selected) => {
                 let t = R::new(r.x, r.y, r.w, r.h - 22.0);
                 if hover && !selected {
-                    stroke_rounded_rect(pm, t.x - 3.0, t.y - 3.0, t.w + 6.0, t.h + 6.0, 10.0, 2.5, if dark { rgba(255, 255, 255, 70) } else { rgba(0, 0, 0, 45) });
+                    stroke_rounded_rect(
+                        pm,
+                        t.x - 3.0,
+                        t.y - 3.0,
+                        t.w + 6.0,
+                        t.h + 6.0,
+                        10.0,
+                        2.5,
+                        if dark {
+                            rgba(255, 255, 255, 70)
+                        } else {
+                            rgba(0, 0, 0, 45)
+                        },
+                    );
                 }
                 if selected {
-                    stroke_rounded_rect(pm, t.x - 3.0, t.y - 3.0, t.w + 6.0, t.h + 6.0, 10.0, 2.5, p.accent);
+                    stroke_rounded_rect(
+                        pm,
+                        t.x - 3.0,
+                        t.y - 3.0,
+                        t.w + 6.0,
+                        t.h + 6.0,
+                        10.0,
+                        2.5,
+                        p.accent,
+                    );
                 }
                 let (top, bottom) = if dark_tile {
                     (rgba(48, 57, 96, 255), rgba(78, 51, 88, 255))
@@ -3601,12 +5558,36 @@ impl Panel {
                 };
                 fill_rounded_rect(pm, t.x + 14.0, t.y + 12.0, t.w - 28.0, t.h - 22.0, 4.0, win);
                 fill_rounded_rect(pm, t.x + 14.0, t.y + 12.0, t.w - 28.0, 8.0, 4.0, bar);
-                for (i, color) in [rgba(255, 95, 86, 255), rgba(255, 189, 46, 255), rgba(39, 201, 63, 255)].into_iter().enumerate() {
+                for (i, color) in [
+                    rgba(255, 95, 86, 255),
+                    rgba(255, 189, 46, 255),
+                    rgba(39, 201, 63, 255),
+                ]
+                .into_iter()
+                .enumerate()
+                {
                     fill_circle(pm, t.x + 19.0 + i as f32 * 5.0, t.y + 16.0, 1.5, color);
                 }
                 fill_rounded_rect(pm, t.x + 20.0, t.y + 24.0, 20.0, 4.5, 2.25, p.accent);
-                fill_rounded_rect(pm, t.x + t.w / 2.0 - 16.0, t.y + t.h - 7.0, 32.0, 4.0, 2.0, rgba(255, 255, 255, 150));
-                fonts.draw_text_clipped_centered(pm, &control.label, r.x + r.w / 2.0, r.y + r.h - 16.0, r.w, 11.0, if selected { p.text } else { p.text_secondary }, selected);
+                fill_rounded_rect(
+                    pm,
+                    t.x + t.w / 2.0 - 16.0,
+                    t.y + t.h - 7.0,
+                    32.0,
+                    4.0,
+                    2.0,
+                    rgba(255, 255, 255, 150),
+                );
+                fonts.draw_text_clipped_centered(
+                    pm,
+                    &control.label,
+                    r.x + r.w / 2.0,
+                    r.y + r.h - 16.0,
+                    r.w,
+                    11.0,
+                    if selected { p.text } else { p.text_secondary },
+                    selected,
+                );
             }
             Style::ColorSwatch { color, selected } => {
                 let (cx, cy) = (r.x + r.w / 2.0, r.y + r.h / 2.0);
@@ -3617,7 +5598,11 @@ impl Panel {
                         cy,
                         11.0,
                         1.5,
-                        if dark { rgba(255, 255, 255, 80) } else { rgba(0, 0, 0, 50) },
+                        if dark {
+                            rgba(255, 255, 255, 80)
+                        } else {
+                            rgba(0, 0, 0, 50)
+                        },
                     );
                 }
                 if let Some(c) = color {
@@ -3629,7 +5614,11 @@ impl Panel {
                         cy,
                         9.0,
                         0.75,
-                        if dark { rgba(255, 255, 255, 45) } else { rgba(0, 0, 0, 35) },
+                        if dark {
+                            rgba(255, 255, 255, 45)
+                        } else {
+                            rgba(0, 0, 0, 35)
+                        },
                     );
                 } else {
                     let (cr, cg, cb) = crate::theme::accent_color().rgb(appearance());
@@ -3645,32 +5634,128 @@ impl Panel {
             Style::Wallpaper(index, selected) => {
                 let t = R::new(r.x, r.y, r.w, r.h - 22.0);
                 if hover && !selected {
-                    stroke_rounded_rect(pm, t.x - 3.0, t.y - 3.0, t.w + 6.0, t.h + 6.0, 10.0, 2.5, if dark { rgba(255, 255, 255, 70) } else { rgba(0, 0, 0, 45) });
+                    stroke_rounded_rect(
+                        pm,
+                        t.x - 3.0,
+                        t.y - 3.0,
+                        t.w + 6.0,
+                        t.h + 6.0,
+                        10.0,
+                        2.5,
+                        if dark {
+                            rgba(255, 255, 255, 70)
+                        } else {
+                            rgba(0, 0, 0, 45)
+                        },
+                    );
                 }
                 if selected {
-                    stroke_rounded_rect(pm, t.x - 3.0, t.y - 3.0, t.w + 6.0, t.h + 6.0, 10.0, 2.5, p.accent);
+                    stroke_rounded_rect(
+                        pm,
+                        t.x - 3.0,
+                        t.y - 3.0,
+                        t.w + 6.0,
+                        t.h + 6.0,
+                        10.0,
+                        2.5,
+                        p.accent,
+                    );
                 }
                 crate::wallpaper::paint_thumb_rounded(pm, index, t, 7.0);
-                fonts.draw_text_clipped_centered(pm, &control.label, r.x + r.w / 2.0, r.y + r.h - 16.0, r.w, 11.0, if selected { p.text } else { p.text_secondary }, selected);
+                fonts.draw_text_clipped_centered(
+                    pm,
+                    &control.label,
+                    r.x + r.w / 2.0,
+                    r.y + r.h - 16.0,
+                    r.w,
+                    11.0,
+                    if selected { p.text } else { p.text_secondary },
+                    selected,
+                );
             }
             Style::Gradient(theme, selected) => {
                 let t = R::new(r.x, r.y, r.w, r.h - 22.0);
                 if hover && !selected {
-                    stroke_rounded_rect(pm, t.x - 3.0, t.y - 3.0, t.w + 6.0, t.h + 6.0, 10.0, 2.5, if dark { rgba(255, 255, 255, 70) } else { rgba(0, 0, 0, 45) });
+                    stroke_rounded_rect(
+                        pm,
+                        t.x - 3.0,
+                        t.y - 3.0,
+                        t.w + 6.0,
+                        t.h + 6.0,
+                        10.0,
+                        2.5,
+                        if dark {
+                            rgba(255, 255, 255, 70)
+                        } else {
+                            rgba(0, 0, 0, 45)
+                        },
+                    );
                 }
                 if selected {
-                    stroke_rounded_rect(pm, t.x - 3.0, t.y - 3.0, t.w + 6.0, t.h + 6.0, 10.0, 2.5, p.accent);
+                    stroke_rounded_rect(
+                        pm,
+                        t.x - 3.0,
+                        t.y - 3.0,
+                        t.w + 6.0,
+                        t.h + 6.0,
+                        10.0,
+                        2.5,
+                        p.accent,
+                    );
                 }
                 crate::wallpaper::paint_gradient_rounded(pm, theme, t, 7.0);
-                fonts.draw_text_clipped_centered(pm, &control.label, r.x + r.w / 2.0, r.y + r.h - 16.0, r.w, 11.0, if selected { p.text } else { p.text_secondary }, selected);
+                fonts.draw_text_clipped_centered(
+                    pm,
+                    &control.label,
+                    r.x + r.w / 2.0,
+                    r.y + r.h - 16.0,
+                    r.w,
+                    11.0,
+                    if selected { p.text } else { p.text_secondary },
+                    selected,
+                );
             }
             Style::WallpaperCard => self.paint_wallpaper_card(pm, fonts, control, r, c),
             Style::TextField(active) => {
                 if active {
-                    stroke_rounded_rect(pm, r.x - 1.5, r.y - 1.5, r.w + 3.0, r.h + 3.0, 8.5, 3.0, with_alpha(p.accent, 0.45));
+                    stroke_rounded_rect(
+                        pm,
+                        r.x - 1.5,
+                        r.y - 1.5,
+                        r.w + 3.0,
+                        r.h + 3.0,
+                        8.5,
+                        3.0,
+                        with_alpha(p.accent, 0.45),
+                    );
                 }
-                fill_rounded_rect(pm, r.x, r.y, r.w, r.h, 7.0, if dark { rgba(255, 255, 255, 18) } else { rgba(255, 255, 255, 255) });
-                stroke_rounded_rect(pm, r.x, r.y, r.w, r.h, 7.0, 0.5, if dark { rgba(255, 255, 255, 40) } else { rgba(0, 0, 0, 45) });
+                fill_rounded_rect(
+                    pm,
+                    r.x,
+                    r.y,
+                    r.w,
+                    r.h,
+                    7.0,
+                    if dark {
+                        rgba(255, 255, 255, 18)
+                    } else {
+                        rgba(255, 255, 255, 255)
+                    },
+                );
+                stroke_rounded_rect(
+                    pm,
+                    r.x,
+                    r.y,
+                    r.w,
+                    r.h,
+                    7.0,
+                    0.5,
+                    if dark {
+                        rgba(255, 255, 255, 40)
+                    } else {
+                        rgba(0, 0, 0, 45)
+                    },
+                );
                 let masked = matches!(control.action, Some(Action::WifiPasswordFocus));
                 let input = if matches!(control.action, Some(Action::ZoneSearchFocus)) {
                     &self.zone_query
@@ -3684,11 +5769,40 @@ impl Panel {
                     &self.time_input
                 };
                 if input.is_empty() && !active {
-                    fonts.draw_text_clipped(pm, &control.label, r.x + 9.0, r.y + (r.h - 13.0) / 2.0 - 1.0, r.w - 18.0, 13.0, p.text_tertiary, false);
+                    fonts.draw_text_clipped(
+                        pm,
+                        &control.label,
+                        r.x + 9.0,
+                        r.y + (r.h - 13.0) / 2.0 - 1.0,
+                        r.w - 18.0,
+                        13.0,
+                        p.text_tertiary,
+                        false,
+                    );
                 } else if masked {
-                    input.draw_masked(pm, fonts, r.x + 9.0, r.y + (r.h - 13.0) / 2.0 - 1.0, r.w - 18.0, 13.0, fg, p.accent);
+                    input.draw_masked(
+                        pm,
+                        fonts,
+                        r.x + 9.0,
+                        r.y + (r.h - 13.0) / 2.0 - 1.0,
+                        r.w - 18.0,
+                        13.0,
+                        fg,
+                        p.accent,
+                    );
                 } else {
-                    input.draw(pm, fonts, r.x + 9.0, r.y + (r.h - 13.0) / 2.0 - 1.0, r.w - 18.0, 13.0, false, fg, active, p.accent);
+                    input.draw(
+                        pm,
+                        fonts,
+                        r.x + 9.0,
+                        r.y + (r.h - 13.0) / 2.0 - 1.0,
+                        r.w - 18.0,
+                        13.0,
+                        false,
+                        fg,
+                        active,
+                        p.accent,
+                    );
                 }
             }
             Style::Scrim(_) => {}
@@ -3696,12 +5810,41 @@ impl Panel {
                 soft_shadow(pm, r, 14.0);
                 fill_rounded_rect(pm, r.x, r.y, r.w, r.h, 14.0, p.window_bg);
                 stroke_rounded_rect(pm, r.x, r.y, r.w, r.h, 14.0, 0.5, p.window_outline);
-                fonts.draw_text_clipped(pm, &control.label, r.x + 20.0, r.y + 16.0, r.w - 40.0, 15.0, p.text, true);
-                fonts.draw_text_right(pm, &control.detail, r.x + r.w - 20.0, r.y + 19.0, 11.0, p.text_secondary, false);
+                fonts.draw_text_clipped(
+                    pm,
+                    &control.label,
+                    r.x + 20.0,
+                    r.y + 16.0,
+                    r.w - 40.0,
+                    15.0,
+                    p.text,
+                    true,
+                );
+                fonts.draw_text_right(
+                    pm,
+                    &control.detail,
+                    r.x + r.w - 20.0,
+                    r.y + 19.0,
+                    11.0,
+                    p.text_secondary,
+                    false,
+                );
             }
             Style::Menu => {
                 soft_shadow(pm, r, 9.0);
-                fill_rounded_rect(pm, r.x, r.y, r.w, r.h, 9.0, if dark { rgba(52, 52, 56, 255) } else { rgba(250, 250, 252, 255) });
+                fill_rounded_rect(
+                    pm,
+                    r.x,
+                    r.y,
+                    r.w,
+                    r.h,
+                    9.0,
+                    if dark {
+                        rgba(52, 52, 56, 255)
+                    } else {
+                        rgba(250, 250, 252, 255)
+                    },
+                );
                 stroke_rounded_rect(pm, r.x, r.y, r.w, r.h, 9.0, 0.5, p.window_outline);
             }
             Style::MenuItem(checked) => {
@@ -3710,21 +5853,81 @@ impl Panel {
                     fill_rounded_rect(pm, r.x, r.y, r.w, r.h, 6.0, p.accent);
                 }
                 if checked {
-                    fonts.draw_text(pm, "✓", r.x + 9.0, r.y + (r.h - 13.0) / 2.0 - 1.0, 13.0, if lit { p.on_accent } else { p.accent }, true);
+                    fonts.draw_text(
+                        pm,
+                        "✓",
+                        r.x + 9.0,
+                        r.y + (r.h - 13.0) / 2.0 - 1.0,
+                        13.0,
+                        if lit { p.on_accent } else { p.accent },
+                        true,
+                    );
                 }
-                fonts.draw_text_clipped(pm, &control.label, r.x + 28.0, r.y + (r.h - 13.0) / 2.0 - 1.0, r.w - 36.0, 13.0, if lit { p.on_accent } else { fg }, false);
+                fonts.draw_text_clipped(
+                    pm,
+                    &control.label,
+                    r.x + 28.0,
+                    r.y + (r.h - 13.0) / 2.0 - 1.0,
+                    r.w - 36.0,
+                    13.0,
+                    if lit { p.on_accent } else { fg },
+                    false,
+                );
             }
             Style::Banner(error) => {
                 soft_shadow(pm, r, 12.0);
-                fill_rounded_rect(pm, r.x, r.y, r.w, r.h, 12.0, if dark { rgba(56, 56, 60, 255) } else { rgba(250, 250, 252, 255) });
+                fill_rounded_rect(
+                    pm,
+                    r.x,
+                    r.y,
+                    r.w,
+                    r.h,
+                    12.0,
+                    if dark {
+                        rgba(56, 56, 60, 255)
+                    } else {
+                        rgba(250, 250, 252, 255)
+                    },
+                );
                 stroke_rounded_rect(pm, r.x, r.y, r.w, r.h, 12.0, 0.5, p.window_outline);
                 if error {
-                    fonts.draw_text_clipped(pm, &control.label, r.x + 14.0, r.y + (r.h - 12.0) / 2.0 - 1.0, r.w - 28.0, 12.0, rgba(220, 55, 55, 255), false);
+                    fonts.draw_text_clipped(
+                        pm,
+                        &control.label,
+                        r.x + 14.0,
+                        r.y + (r.h - 12.0) / 2.0 - 1.0,
+                        r.w - 28.0,
+                        12.0,
+                        rgba(220, 55, 55, 255),
+                        false,
+                    );
                 } else {
                     // Fixed banners carry two buttons on the right
-                    let tw = if control.fixed { r.w - 250.0 } else { r.w - 28.0 };
-                    fonts.draw_text_clipped(pm, &control.label, r.x + 14.0, r.y + 10.0, tw, 13.0, p.text, true);
-                    fonts.draw_text_clipped(pm, &control.detail, r.x + 14.0, r.y + 32.0, tw, 11.0, p.text_secondary, false);
+                    let tw = if control.fixed {
+                        r.w - 250.0
+                    } else {
+                        r.w - 28.0
+                    };
+                    fonts.draw_text_clipped(
+                        pm,
+                        &control.label,
+                        r.x + 14.0,
+                        r.y + 10.0,
+                        tw,
+                        13.0,
+                        p.text,
+                        true,
+                    );
+                    fonts.draw_text_clipped(
+                        pm,
+                        &control.detail,
+                        r.x + 14.0,
+                        r.y + 32.0,
+                        tw,
+                        11.0,
+                        p.text_secondary,
+                        false,
+                    );
                 }
             }
         }
@@ -3744,7 +5947,12 @@ impl crate::FeatherCompositor {
                 if let Some(win) = self.windows.iter().find(|w| w.app_id == "builtin.settings") {
                     let r = control.rect;
                     self.system_settings.typing_volume_drag = Some((
-                        R::new(r.x + win.x as f32, r.y + (win.y + win.titlebar_h()) as f32, r.w, r.h),
+                        R::new(
+                            r.x + win.x as f32,
+                            r.y + (win.y + win.titlebar_h()) as f32,
+                            r.w,
+                            r.h,
+                        ),
                         *vol,
                     ));
                 }
@@ -3758,19 +5966,46 @@ impl crate::FeatherCompositor {
                     | crate::controls::Control::StreamVolume { .. }
             )
         ) {
-            if let Some(control) = self.system_settings.controls(w, h, &self.settings_context()).into_iter().rev()
-                .find(|c| matches!(c.style, Style::Volume(_)) && c.rect.contains(x, y)) {
+            if let Some(control) = self
+                .system_settings
+                .controls(w, h, &self.settings_context())
+                .into_iter()
+                .rev()
+                .find(|c| matches!(c.style, Style::Volume(_)) && c.rect.contains(x, y))
+            {
                 if let Some(win) = self.windows.iter().find(|w| w.app_id == "builtin.settings") {
                     let r = control.rect;
                     if let Action::Audio(command) = action {
                         self.system_settings.audio_sent_volume = None;
-                        self.system_settings.audio_drag = Some((R::new(r.x+win.x as f32, r.y+(win.y+win.titlebar_h()) as f32, r.w, r.h), command.clone()));
+                        self.system_settings.audio_drag = Some((
+                            R::new(
+                                r.x + win.x as f32,
+                                r.y + (win.y + win.titlebar_h()) as f32,
+                                r.w,
+                                r.h,
+                            ),
+                            command.clone(),
+                        ));
                     }
                 }
             }
         }
-        if !matches!(action, Action::EditTime | Action::ZoneSearchFocus | Action::AutostartSearchFocus | Action::PrivacySearchFocus | Action::WifiPasswordFocus) { return; }
-        let Some(rect) = self.system_settings.text_rect(x, y, w, h, &self.settings_context()) else { return; };
+        if !matches!(
+            action,
+            Action::EditTime
+                | Action::ZoneSearchFocus
+                | Action::AutostartSearchFocus
+                | Action::PrivacySearchFocus
+                | Action::WifiPasswordFocus
+        ) {
+            return;
+        }
+        let Some(rect) = self
+            .system_settings
+            .text_rect(x, y, w, h, &self.settings_context())
+        else {
+            return;
+        };
         let masked = matches!(action, Action::WifiPasswordFocus);
         let input = if matches!(action, Action::ZoneSearchFocus) {
             &mut self.system_settings.zone_query
@@ -3788,36 +6023,62 @@ impl crate::FeatherCompositor {
         }
         let extend = self.keyboard.modifier_state().shift;
         if masked {
-            input.click_masked(&mut self.fonts, x - rect.x - 9.0, rect.w - 18.0, 13.0, extend);
+            input.click_masked(
+                &mut self.fonts,
+                x - rect.x - 9.0,
+                rect.w - 18.0,
+                13.0,
+                extend,
+            );
         } else {
-            input.click(&mut self.fonts, x - rect.x - 9.0, rect.w - 18.0, 13.0, false, extend);
+            input.click(
+                &mut self.fonts,
+                x - rect.x - 9.0,
+                rect.w - 18.0,
+                13.0,
+                false,
+                extend,
+            );
         }
     }
     fn set_choice(&mut self, choice: Choice, i: usize) {
         match choice {
             Choice::Idle(index) => {
-                let Some(&minutes) = crate::power::Preferences::TIMES.get(i) else { return };
+                let Some(&minutes) = crate::power::Preferences::TIMES.get(i) else {
+                    return;
+                };
                 let p = &mut self.power.preferences;
-                *match index { 0 => &mut p.lock, 1 => &mut p.blank, _ => &mut p.suspend } = minutes;
+                *match index {
+                    0 => &mut p.lock,
+                    1 => &mut p.blank,
+                    _ => &mut p.suspend,
+                } = minutes;
                 self.activity();
                 self.rearm_idle();
                 self.save_settings();
             }
             Choice::DndWindow => {
-                let Some(&window) = crate::shell::DND_WINDOWS.get(i) else { return };
+                let Some(&window) = crate::shell::DND_WINDOWS.get(i) else {
+                    return;
+                };
                 self.shell.dnd_schedule = Some(window);
                 use chrono::Timelike;
                 let now = chrono::Local::now();
-                self.shell.update_dnd_schedule((now.hour() * 60 + now.minute()) as u16);
+                self.shell
+                    .update_dnd_schedule((now.hour() * 60 + now.minute()) as u16);
                 self.save_settings();
             }
             Choice::NightWindow | Choice::NightWarmth => {
                 if choice == Choice::NightWindow {
-                    let Some(&window) = crate::night::WINDOWS.get(i) else { return };
+                    let Some(&window) = crate::night::WINDOWS.get(i) else {
+                        return;
+                    };
                     self.night.prefs.schedule = Some(window);
                     self.night_tick();
                 } else {
-                    let Some(&(kelvin, _)) = crate::night::WARMTH.get(i) else { return };
+                    let Some(&(kelvin, _)) = crate::night::WARMTH.get(i) else {
+                        return;
+                    };
                     self.night.prefs.kelvin = kelvin;
                 }
                 self.night.jump();
@@ -3825,38 +6086,53 @@ impl crate::FeatherCompositor {
                 self.save_settings();
             }
             Choice::HotCorner(corner) => {
-                if let (Some(a), Some(&value)) = (self.hot_corners.actions.get_mut(corner), crate::hot_corners::HotAction::ALL.get(i)) {
+                if let (Some(a), Some(&value)) = (
+                    self.hot_corners.actions.get_mut(corner),
+                    crate::hot_corners::HotAction::ALL.get(i),
+                ) {
                     *a = value;
                     self.save_settings();
                 }
             }
             Choice::AlertTone => {
-                let Some(&tone) = crate::sounds::Tone::ALL.get(i) else { return };
+                let Some(&tone) = crate::sounds::Tone::ALL.get(i) else {
+                    return;
+                };
                 self.sound_preferences.tone = tone;
                 self.save_settings();
                 self.play_effect(crate::sounds::Effect::Alert(tone), true);
             }
             Choice::NotifyDelivery(app) => {
-                if let (Some(a), Some(&value)) = (self.shell.notify_apps.get_mut(app), crate::notifications::Delivery::ALL.get(i)) {
+                if let (Some(a), Some(&value)) = (
+                    self.shell.notify_apps.get_mut(app),
+                    crate::notifications::Delivery::ALL.get(i),
+                ) {
                     a.delivery = value;
                     self.save_settings();
                 }
             }
             Choice::CapsLock => {
-                let Some(&caps) = crate::settings::Caps::ALL.get(i) else { return };
+                let Some(&caps) = crate::settings::Caps::ALL.get(i) else {
+                    return;
+                };
                 let mut config = self.keyboard_config.clone();
                 config.caps = caps;
                 self.request_keyboard(config);
             }
             Choice::TypingProfile => {
-                let Some(&profile) = crate::typing_sound::TypingProfile::ALL.get(i) else { return };
+                let Some(&profile) = crate::typing_sound::TypingProfile::ALL.get(i) else {
+                    return;
+                };
                 self.keyboard_config.typing_profile = profile;
                 self.sync_typing_sound();
                 self.save_settings();
-                self.typing_sound.preview(profile, self.keyboard_config.typing_volume);
+                self.typing_sound
+                    .preview(profile, self.keyboard_config.typing_volume);
             }
             Choice::Region => {
-                let Some(&region) = crate::theme::Region::ALL.get(i) else { return };
+                let Some(&region) = crate::theme::Region::ALL.get(i) else {
+                    return;
+                };
                 crate::theme::set_region(region);
                 self.shell.last_clock_str = crate::shell::MacShell::format_ru_clock();
                 self.shell.topbar_dirty = true;
@@ -3883,7 +6159,8 @@ impl crate::FeatherCompositor {
         Context {
             system: self.system_preferences.clone(),
             pointer: self.pointer_config.clone(),
-            power:self.power.preferences,power_ready:self.power.ready,
+            power: self.power.preferences,
+            power_ready: self.power.ready,
             pointer_managed: self.pointer_managed,
             keyboard: &self.keyboard_config,
             active: self.active_layout_index,
@@ -3895,7 +6172,8 @@ impl crate::FeatherCompositor {
             scale: self.scale_factor,
             xwayland_hidpi: self.xwayland_hidpi,
             display_name: &self.display_name,
-            monitors: self.monitors.iter().map(|m|m.info.clone()).collect(),
+            monitors: self.display_previews(),
+            virtual_displays: self.virtual_displays.is_some(),
             modes: &self.display_modes,
             current: Mode {
                 width: self.phys_w,
@@ -3988,7 +6266,10 @@ impl crate::FeatherCompositor {
     /// Programs learn the new repeat delay/rate at once (wl_keyboard.repeat_info)
     pub fn apply_key_repeat(&mut self) {
         self.cancel_key_repeat();
-        let (rate, delay) = (self.keyboard_config.repeat_rate as i32, self.keyboard_config.repeat_delay as i32);
+        let (rate, delay) = (
+            self.keyboard_config.repeat_rate as i32,
+            self.keyboard_config.repeat_delay as i32,
+        );
         let keyboard = self.keyboard.clone();
         keyboard.change_repeat_info(rate, delay);
         self.save_settings();
@@ -4041,18 +6322,32 @@ impl crate::FeatherCompositor {
         self.system_settings.error = None;
         match action {
             Action::Audio(command) => {
-                if let Err(error) = self.controls.as_ref().ok_or("Служба звука недоступна").and_then(|c| c.send(command)) {
+                if let Err(error) = self
+                    .controls
+                    .as_ref()
+                    .ok_or("Служба звука недоступна")
+                    .and_then(|c| c.send(command))
+                {
                     self.system_settings.error = Some(error.into());
                 }
             }
             Action::Network(command) => {
                 self.shell.cc.wifi.error = None;
                 match &command {
-                    crate::controls::Control::Connect { .. } => self.shell.cc.wifi.connecting = true,
-                    crate::controls::Control::Disconnect(_) => self.shell.cc.wifi.connecting = false,
+                    crate::controls::Control::Connect { .. } => {
+                        self.shell.cc.wifi.connecting = true
+                    }
+                    crate::controls::Control::Disconnect(_) => {
+                        self.shell.cc.wifi.connecting = false
+                    }
                     _ => {}
                 }
-                if let Err(error) = self.controls.as_ref().ok_or("Служба сети недоступна").and_then(|c| c.send(command)) {
+                if let Err(error) = self
+                    .controls
+                    .as_ref()
+                    .ok_or("Служба сети недоступна")
+                    .and_then(|c| c.send(command))
+                {
                     self.system_settings.error = Some(error.into());
                 }
             }
@@ -4069,13 +6364,19 @@ impl crate::FeatherCompositor {
                     }
                     _ => {}
                 }
-                if let Err(error) = self.controls.as_ref().ok_or("Служба Bluetooth недоступна").and_then(|c| c.send(command)) {
+                if let Err(error) = self
+                    .controls
+                    .as_ref()
+                    .ok_or("Служба Bluetooth недоступна")
+                    .and_then(|c| c.send(command))
+                {
                     self.system_settings.error = Some(error.into());
                 }
             }
             Action::WifiPassword(net) => {
                 self.cancel_key_repeat();
-                self.system_settings.wifi_password = feather_ui::input::TextInput::default().with_byte_limit(64);
+                self.system_settings.wifi_password =
+                    feather_ui::input::TextInput::default().with_byte_limit(64);
                 self.system_settings.wifi_target = Some(net);
             }
             Action::WifiPasswordFocus => {}
@@ -4087,16 +6388,22 @@ impl crate::FeatherCompositor {
             Action::WifiPasswordSubmit => {
                 self.cancel_key_repeat();
                 if let Some(network) = self.system_settings.wifi_target.take() {
-                    let password: crate::controls::Secret = self.system_settings.wifi_password.take_text().into();
+                    let password: crate::controls::Secret =
+                        self.system_settings.wifi_password.take_text().into();
                     if !password.as_str().is_empty() {
                         self.shell.cc.wifi.error = None;
                         self.shell.cc.wifi.connecting = true;
-                        if let Err(error) = self.controls.as_ref().ok_or("Служба сети недоступна").and_then(|c| {
-                            c.send(crate::controls::Control::Connect {
-                                network,
-                                password: Some(password),
+                        if let Err(error) = self
+                            .controls
+                            .as_ref()
+                            .ok_or("Служба сети недоступна")
+                            .and_then(|c| {
+                                c.send(crate::controls::Control::Connect {
+                                    network,
+                                    password: Some(password),
+                                })
                             })
-                        }) {
+                        {
                             self.system_settings.error = Some(error.into());
                         }
                     }
@@ -4114,7 +6421,7 @@ impl crate::FeatherCompositor {
                     "Bluetooth".into(),
                 ));
             }
-            Action::LockNow=>self.lock_session(),
+            Action::LockNow => self.lock_session(),
             Action::ChoiceMenu(choice) => self.system_settings.choice_menu = choice,
             Action::SetChoice(choice, i) => {
                 self.system_settings.choice_menu = None;
@@ -4130,13 +6437,16 @@ impl crate::FeatherCompositor {
                     (Action::DndSchedule, Some(_)) => None,
                     (Action::DndSchedule, None) => Some(windows[0]),
                     (_, current) => {
-                        let i = current.and_then(|w| windows.iter().position(|o| *o == w)).map_or(0, |i| (i + 1) % windows.len());
+                        let i = current
+                            .and_then(|w| windows.iter().position(|o| *o == w))
+                            .map_or(0, |i| (i + 1) % windows.len());
                         Some(windows[i])
                     }
                 };
                 use chrono::Timelike;
                 let now = chrono::Local::now();
-                self.shell.update_dnd_schedule((now.hour() * 60 + now.minute()) as u16);
+                self.shell
+                    .update_dnd_schedule((now.hour() * 60 + now.minute()) as u16);
                 self.save_settings();
             }
             Action::NightNow => {
@@ -4150,7 +6460,11 @@ impl crate::FeatherCompositor {
                 self.night.prefs.schedule = match (action, self.night.prefs.schedule) {
                     (Action::NightSchedule, Some(_)) => None,
                     (Action::NightSchedule, None) => Some(windows[0]),
-                    (_, current) => Some(windows[current.and_then(|w| windows.iter().position(|o| *o == w)).map_or(0, |i| (i + 1) % windows.len())]),
+                    (_, current) => Some(
+                        windows[current
+                            .and_then(|w| windows.iter().position(|o| *o == w))
+                            .map_or(0, |i| (i + 1) % windows.len())],
+                    ),
                 };
                 self.night_tick();
                 self.night.jump();
@@ -4159,7 +6473,10 @@ impl crate::FeatherCompositor {
             }
             Action::NightWarmth => {
                 let w = crate::night::WARMTH;
-                let i = w.iter().position(|(k, _)| *k == self.night.prefs.kelvin).map_or(0, |i| (i + 1) % w.len());
+                let i = w
+                    .iter()
+                    .position(|(k, _)| *k == self.night.prefs.kelvin)
+                    .map_or(0, |i| (i + 1) % w.len());
                 self.night.prefs.kelvin = w[i].0;
                 self.night.jump();
                 self.apply_night_shift();
@@ -4170,12 +6487,15 @@ impl crate::FeatherCompositor {
                 crate::gtk_theme::set_enabled(self.gtk_theme);
                 if self.own_session {
                     if self.gtk_theme {
-                        crate::gtk_theme::apply(crate::theme::appearance() == crate::theme::Appearance::Dark);
+                        crate::gtk_theme::apply(
+                            crate::theme::appearance() == crate::theme::Appearance::Dark,
+                        );
                     } else {
                         crate::gtk_theme::restore();
                     }
                 } else {
-                    self.system_settings.error = Some("Тема GTK меняется только в собственной сессии Пёрышка".into());
+                    self.system_settings.error =
+                        Some("Тема GTK меняется только в собственной сессии Пёрышка".into());
                 }
                 self.save_settings();
             }
@@ -4221,29 +6541,50 @@ impl crate::FeatherCompositor {
             }
             Action::AlertSounds | Action::InterfaceSounds | Action::VolumeFeedback => {
                 match action {
-                    Action::AlertSounds=>self.sound_preferences.alerts=!self.sound_preferences.alerts,
-                    Action::InterfaceSounds=>self.sound_preferences.interface=!self.sound_preferences.interface,
-                    _=>self.sound_preferences.volume_feedback=!self.sound_preferences.volume_feedback,
+                    Action::AlertSounds => {
+                        self.sound_preferences.alerts = !self.sound_preferences.alerts
+                    }
+                    Action::InterfaceSounds => {
+                        self.sound_preferences.interface = !self.sound_preferences.interface
+                    }
+                    _ => {
+                        self.sound_preferences.volume_feedback =
+                            !self.sound_preferences.volume_feedback
+                    }
                 }
                 self.save_settings();
             }
             Action::AutoHeadphones => {
                 self.sound_preferences.auto_headphones = !self.sound_preferences.auto_headphones;
                 if let Some(controls) = &self.controls {
-                    let _ = controls.send(crate::controls::Control::AutoHeadphones(self.sound_preferences.auto_headphones));
+                    let _ = controls.send(crate::controls::Control::AutoHeadphones(
+                        self.sound_preferences.auto_headphones,
+                    ));
                 }
                 self.save_settings();
             }
             Action::AlertTone => {
-                self.sound_preferences.tone=self.sound_preferences.tone.next();
+                self.sound_preferences.tone = self.sound_preferences.tone.next();
                 self.save_settings();
-                self.play_effect(crate::sounds::Effect::Alert(self.sound_preferences.tone),true);
+                self.play_effect(
+                    crate::sounds::Effect::Alert(self.sound_preferences.tone),
+                    true,
+                );
             }
             Action::AlertVolume(value) => {
-                self.sound_preferences.volume=value.min(100);self.save_settings();
-                self.play_effect(crate::sounds::Effect::Alert(self.sound_preferences.tone),true);
+                self.sound_preferences.volume = value.min(100);
+                self.save_settings();
+                self.play_effect(
+                    crate::sounds::Effect::Alert(self.sound_preferences.tone),
+                    true,
+                );
             }
-            Action::PreviewAlert => {self.play_effect(crate::sounds::Effect::Alert(self.sound_preferences.tone),true);}
+            Action::PreviewAlert => {
+                self.play_effect(
+                    crate::sounds::Effect::Alert(self.sound_preferences.tone),
+                    true,
+                );
+            }
             Action::NotifySounds => {
                 self.shell.notify_sounds = !self.shell.notify_sounds;
                 self.save_settings();
@@ -4258,10 +6599,17 @@ impl crate::FeatherCompositor {
                     self.save_settings();
                 }
             }
-            Action::IdleTime(index)=>{
-                let p=&mut self.power.preferences;
-                let value=match index {0=>&mut p.lock,1=>&mut p.blank,_=>&mut p.suspend};
-                *value=crate::power::Preferences::next(*value);self.activity();self.rearm_idle();self.save_settings();
+            Action::IdleTime(index) => {
+                let p = &mut self.power.preferences;
+                let value = match index {
+                    0 => &mut p.lock,
+                    1 => &mut p.blank,
+                    _ => &mut p.suspend,
+                };
+                *value = crate::power::Preferences::next(*value);
+                self.activity();
+                self.rearm_idle();
+                self.save_settings();
             }
             Action::Page(page) => {
                 self.cancel_key_repeat();
@@ -4285,15 +6633,24 @@ impl crate::FeatherCompositor {
                 self.system_settings.picker_scroll = 0.0;
                 self.open_or_focus_builtin(crate::apps::BuiltinWindowKind::SystemSettings);
                 if page == Page::Sound {
-                    if let Some(controls) = &self.controls { let _ = controls.send(crate::controls::Control::RefreshAudio); }
+                    if let Some(controls) = &self.controls {
+                        let _ = controls.send(crate::controls::Control::RefreshAudio);
+                    }
                 }
                 if page == Page::Network {
-                    if let Some(controls) = &self.controls { let _ = controls.send(crate::controls::Control::RefreshNetwork); }
+                    if let Some(controls) = &self.controls {
+                        let _ = controls.send(crate::controls::Control::RefreshNetwork);
+                    }
                 }
                 if page == Page::Bluetooth {
-                    if let Some(controls) = &self.controls { let _ = controls.send(crate::controls::Control::RefreshBluetooth); }
+                    if let Some(controls) = &self.controls {
+                        let _ = controls.send(crate::controls::Control::RefreshBluetooth);
+                    }
                 }
-                if matches!(page, Page::Defaults | Page::Privacy | Page::DateTime | Page::Pointer) {
+                if matches!(
+                    page,
+                    Page::Defaults | Page::Privacy | Page::DateTime | Page::Pointer
+                ) {
                     self.request_system_preference(crate::system_preferences::Command::Refresh);
                 }
             }
@@ -4342,12 +6699,14 @@ impl crate::FeatherCompositor {
                         .find(|a| crate::file_portal::same_app_id(&a.id, &norm))
                     {
                         existing.allowed = true;
-                    } else if self.screen_capture_apps.len() < crate::file_portal::MAX_CAPTURE_APPS {
-                        self.screen_capture_apps.push(crate::file_portal::ScreenCaptureApp {
-                            id: norm.clone(),
-                            label,
-                            allowed: true,
-                        });
+                    } else if self.screen_capture_apps.len() < crate::file_portal::MAX_CAPTURE_APPS
+                    {
+                        self.screen_capture_apps
+                            .push(crate::file_portal::ScreenCaptureApp {
+                                id: norm.clone(),
+                                label,
+                                allowed: true,
+                            });
                     }
                     if let Some(w) = &self.system_worker {
                         let _ = w.send(crate::system_preferences::Command::SyncPortalPermission {
@@ -4399,12 +6758,11 @@ impl crate::FeatherCompositor {
                         self.screen_capture_apps.drain(..).map(|a| a.id).collect();
                     if let Some(w) = &self.system_worker {
                         for id in removed {
-                            let _ = w.send(
-                                crate::system_preferences::Command::SyncPortalPermission {
+                            let _ =
+                                w.send(crate::system_preferences::Command::SyncPortalPermission {
                                     id,
                                     allowed: None,
-                                },
-                            );
+                                });
                         }
                     }
                     self.save_settings();
@@ -4412,12 +6770,12 @@ impl crate::FeatherCompositor {
             }
             Action::AppPicker(kind) => {
                 self.system_settings.autostart_picker = false;
-                self.system_settings.apps_picker =
-                    if self.system_settings.apps_picker == Some(kind) {
-                        None
-                    } else {
-                        Some(kind)
-                    };
+                self.system_settings.apps_picker = if self.system_settings.apps_picker == Some(kind)
+                {
+                    None
+                } else {
+                    Some(kind)
+                };
                 self.system_settings.scroll = 0.0;
                 self.system_settings.app_count = self
                     .system_preferences
@@ -4837,7 +7195,10 @@ impl crate::FeatherCompositor {
                     self.save_settings();
                 }
             }
-            Action::NaturalMouse | Action::NaturalTouchpad | Action::TapToClick | Action::LeftHanded => {
+            Action::NaturalMouse
+            | Action::NaturalTouchpad
+            | Action::TapToClick
+            | Action::LeftHanded => {
                 let p = &mut self.pointer_config;
                 let flag = match action {
                     Action::NaturalMouse => &mut p.natural_mouse,
@@ -4858,7 +7219,8 @@ impl crate::FeatherCompositor {
                 if !scale.is_finite() || !(1.0..=2.5).contains(&scale) {
                     return;
                 }
-                if self.phys_w as f64 / scale < 640.0 || self.phys_h as f64 / scale < 480.0 {
+                let (width, height) = self.oriented_primary_size();
+                if f64::from(width) / scale < 640.0 || f64::from(height) / scale < 480.0 {
                     self.system_settings.error =
                         Some("На экране недостаточно места для такого масштаба".into());
                 } else {
@@ -4867,8 +7229,15 @@ impl crate::FeatherCompositor {
                     self.save_settings();
                 }
             }
-            Action::PrimaryMonitor(name)=>self.select_primary_monitor(&name),
-            Action::PositionMonitor(name,side)=>self.position_monitor(&name,side),
+            Action::SelectDisplay(name) => {
+                if self.display_previews().iter().any(|d| d.name == name) {
+                    self.system_settings.selected_display = Some(name);
+                    self.system_settings.choice_menu = None;
+                }
+            }
+            Action::OutputChange(change) => self.queue_output_change(change),
+            Action::PrimaryMonitor(name) => self.select_primary_monitor(&name),
+            Action::PositionMonitor(name, side) => self.position_monitor(&name, side),
             Action::ModeStep(delta) => {
                 if !self.display_modes.is_empty() && !self.system_settings.confirming {
                     let current = self.system_settings.selected_mode.unwrap_or_else(|| {
@@ -4884,9 +7253,16 @@ impl crate::FeatherCompositor {
                 }
             }
             Action::ApplyMode => {
-                if let Some(i) = self.system_settings.selected_mode {
-                    if self.backend.is_drm() && self.pending_display.is_none() {
-                        self.system_settings.queued_mode = Some((i, true));
+                if self.backend.is_drm()
+                    && self.pending_display.is_none()
+                    && self.output_change.is_none()
+                {
+                    if let Some(mode) = self
+                        .system_settings
+                        .selected_mode
+                        .and_then(|i| self.display_modes.get(i))
+                    {
+                        self.system_settings.queued_mode = Some((*mode, true));
                     }
                 }
             }
@@ -4903,29 +7279,55 @@ impl crate::FeatherCompositor {
                 }
             }
             Action::RevertMode => {
-                if let Some((i, _, _)) = self.pending_display {
-                    self.system_settings.queued_mode = Some((i, false));
+                if let Some((mode, _, _)) = self.pending_display {
+                    self.system_settings.queued_mode = Some((mode, false));
                 }
             }
         }
-        if self.system_settings.error.is_some() {self.play_effect(crate::sounds::Effect::Alert(self.sound_preferences.tone),false);}
+        if self.system_settings.error.is_some() {
+            self.play_effect(
+                crate::sounds::Effect::Alert(self.sound_preferences.tone),
+                false,
+            );
+        }
         self.mark_settings_dirty();
         self.needs_redraw = true;
     }
     /// Pointer moved: repaint only when the control under it changes.
     pub fn settings_pointer_moved(&mut self, x: f64, y: f64) {
-        let Some(win) = self.windows.iter().rev().find(|w| w.is_visible() && w.app_id == "builtin.settings") else {
+        let Some(win) = self
+            .windows
+            .iter()
+            .rev()
+            .find(|w| w.is_visible() && w.app_id == "builtin.settings")
+        else {
             return;
         };
-        let inside = self.windows.iter().rev().find(|w| w.is_visible() && w.contains_point(x, y)).is_some_and(|w| w.id == win.id);
+        let inside = self
+            .windows
+            .iter()
+            .rev()
+            .find(|w| w.is_visible() && w.contains_point(x, y))
+            .is_some_and(|w| w.id == win.id);
         let (w, h) = (win.width as f32, win.height as f32);
-        let local = inside.then(|| (x as f32 - win.x as f32, y as f32 - (win.y + win.titlebar_h()) as f32));
+        let local = inside.then(|| {
+            (
+                x as f32 - win.x as f32,
+                y as f32 - (win.y + win.titlebar_h()) as f32,
+            )
+        });
         if local == self.system_settings.pointer {
             return;
         }
-        let before = self.system_settings.hover_key(w, h, &self.settings_context());
+        let before = self
+            .system_settings
+            .hover_key(w, h, &self.settings_context());
         self.system_settings.pointer = local;
-        if self.system_settings.hover_key(w, h, &self.settings_context()) != before {
+        if self
+            .system_settings
+            .hover_key(w, h, &self.settings_context())
+            != before
+        {
             self.mark_settings_dirty();
             self.needs_redraw = true;
         }
@@ -4958,27 +7360,47 @@ impl crate::FeatherCompositor {
         self.needs_redraw = true;
     }
     pub fn refresh_display_choices(&mut self) {
-        if let crate::backend::Backend::Drm(d) = &self.backend {
-            self.display_name = d.connector_name.clone();
-            self.display_modes = d
-                .modes
-                .iter()
-                .copied()
-                .map(crate::drm_backend::mode_info)
-                .filter(|m| m.width >= 640 && m.height >= 480)
-                .collect();
-            self.display_modes.sort_by_key(|m| {
-                (
-                    std::cmp::Reverse(m.width),
-                    std::cmp::Reverse(m.height),
-                    std::cmp::Reverse(m.refresh),
-                )
-            });
-            self.display_modes.dedup();
-        } else {
-            self.display_name = "Оконный дисплей".into();
-            self.display_modes = vec![self.settings_context().current];
+        let (name, mut modes) = match &self.backend {
+            crate::backend::Backend::Drm(d) if !d.heads.is_empty() => (
+                d.connector_name.clone(),
+                d.modes
+                    .iter()
+                    .copied()
+                    .map(crate::drm_backend::mode_info)
+                    .filter(|m| m.width >= 640 && m.height >= 480)
+                    .collect::<Vec<_>>(),
+            ),
+            crate::backend::Backend::Drm(_) => (String::new(), Vec::new()),
+            _ => (
+                "Оконный дисплей".into(),
+                vec![Mode {
+                    width: self.phys_w,
+                    height: self.phys_h,
+                    refresh: self.refresh_mhz,
+                }],
+            ),
+        };
+        modes.sort_by_key(|m| {
+            (
+                std::cmp::Reverse(m.width),
+                std::cmp::Reverse(m.height),
+                std::cmp::Reverse(m.refresh),
+            )
+        });
+        modes.dedup();
+        if self.display_name != name {
+            self.pending_display = None;
+            self.system_settings.queued_mode = None;
+            self.system_settings.confirming = false;
         }
+        if self.display_name != name || self.display_modes != modes {
+            self.system_settings.selected_mode = None;
+            if self.system_settings.choice_menu == Some(Choice::DisplayMode) {
+                self.system_settings.choice_menu = None;
+            }
+        }
+        self.display_name = name;
+        self.display_modes = modes;
     }
     /// Mode changes wait for the previous frame. KMS never waits for a vblank here.
     pub fn flush_display_mode(&mut self) {
@@ -4988,17 +7410,10 @@ impl crate::FeatherCompositor {
         if !matches!(&self.backend,crate::backend::Backend::Drm(d)if d.active) {
             return;
         }
-        let Some((index, confirm)) = self.system_settings.queued_mode.take() else {
+        let Some((target, confirm)) = self.system_settings.queued_mode.take() else {
             return;
         };
-        let Some(target) = self.display_modes.get(index).copied() else {
-            return;
-        };
-        let previous = self
-            .display_modes
-            .iter()
-            .position(|m| *m == self.settings_context().current)
-            .unwrap_or(0);
+        let previous = self.settings_context().current;
         let previous_scale = self.scale_factor;
         let result = if let crate::backend::Backend::Drm(d) = &mut self.backend {
             if let Some(mode) = d
@@ -5016,28 +7431,36 @@ impl crate::FeatherCompositor {
             return;
         };
         if let Err(e) = result {
+            if !confirm {
+                self.pending_display = None;
+                self.system_settings.confirming = false;
+            }
             self.system_settings.error = Some(e);
             self.mark_builtin_windows_dirty();
             self.needs_redraw = true;
             return;
         }
-        if let Some(m)=self.monitors.iter_mut().find(|m|m.info.primary){m.info.mode=target;}
+        if let Some(m) = self.monitors.iter_mut().find(|m| m.info.primary) {
+            m.info.mode = target;
+        }
         self.phys_w = target.width;
         self.phys_h = target.height;
         self.refresh_mhz = target.refresh;
         // A modeset may bring back the identity gamma table
         self.apply_night_shift();
         let scale = if confirm {
+            let rotation = self
+                .primary_monitor()
+                .map_or(crate::monitors::Rotation::Normal, |m| m.info.rotation);
+            let (width, height) = rotation.size((target.width, target.height));
             self.scale_factor
-                .min((target.width as f64 / 640.0).min(target.height as f64 / 480.0))
+                .min((f64::from(width) / 640.0).min(f64::from(height) / 480.0))
                 .max(1.0)
         } else {
             self.pending_display.map_or(self.scale_factor, |p| p.2)
         };
-        let pending=self.pending_display;
         self.apply_hidpi_scale(scale);
-        self.pending_display=pending;
-        self.system_settings.selected_mode = Some(index);
+        self.system_settings.selected_mode = self.display_modes.iter().position(|m| *m == target);
         if confirm {
             self.display_generation = self.display_generation.wrapping_add(1);
             let generation = self.display_generation;
@@ -5145,7 +7568,14 @@ mod tests {
     #[test]
     fn all_pages_paint_at_fractional_scale_and_clicks_use_the_painted_geometry() {
         let keyboard = Keyboard::default();
-        let apps: Vec<_> = ["Telegram", "Firefox"].iter().map(|n| crate::notifications::AppPolicy { key: n.to_lowercase(), label: n.to_string(), delivery: Default::default() }).collect();
+        let apps: Vec<_> = ["Telegram", "Firefox"]
+            .iter()
+            .map(|n| crate::notifications::AppPolicy {
+                key: n.to_lowercase(),
+                label: n.to_string(),
+                delivery: Default::default(),
+            })
+            .collect();
         let capture_apps = [
             crate::file_portal::ScreenCaptureApp {
                 id: "com.obsproject.Studio".into(),
@@ -5164,13 +7594,24 @@ mod tests {
             refresh: 59940,
         };
         let bundled = crate::wallpaper::ImageSource::Bundled(5);
-        let pixels = crate::wallpaper::prepare_pixels(bundled.clone(), 1280, 720, Default::default()).unwrap();
-        let mut wallpaper_preview = crate::wallpaper::preview(&pixels, (1280, 720), Some(crate::wallpaper::Info { size: (2560, 1440), format: "JPEG", bytes: Some(199_923) }));
+        let pixels =
+            crate::wallpaper::prepare_pixels(bundled.clone(), 1280, 720, Default::default())
+                .unwrap();
+        let mut wallpaper_preview = crate::wallpaper::preview(
+            &pixels,
+            (1280, 720),
+            Some(crate::wallpaper::Info {
+                size: (2560, 1440),
+                format: "JPEG",
+                bytes: Some(199_923),
+            }),
+        );
         wallpaper_preview.bar_dark = true;
         let context = Context {
             system: Default::default(),
             pointer: Default::default(),
-            power:Default::default(),power_ready:false,
+            power: Default::default(),
+            power_ready: false,
             pointer_managed: true,
             keyboard: &keyboard,
             active: 1,
@@ -5182,7 +7623,39 @@ mod tests {
             scale: 2.0,
             xwayland_hidpi: true,
             display_name: "DP-1",
-            monitors: vec![crate::monitors::Info{name:"DP-1".into(),rect:crate::monitors::Rect{x:0,y:0,w:1920,h:1080},mode,primary:true},crate::monitors::Info{name:"HDMI-A-1".into(),rect:crate::monitors::Rect{x:-1280,y:0,w:1280,h:720},mode:Mode{width:2560,height:1440,refresh:60000},primary:false}],
+            monitors: vec![
+                crate::monitors::DisplayPreview {
+                    name: "DP-1".into(),
+                    rect: Some(crate::monitors::Rect {
+                        x: 0,
+                        y: 0,
+                        w: 1920,
+                        h: 1080,
+                    }),
+                    mode: Some(mode),
+                    primary: true,
+                    requested: true,
+                    rotation: Default::default(),
+                },
+                crate::monitors::DisplayPreview {
+                    name: "HDMI-A-1".into(),
+                    rect: Some(crate::monitors::Rect {
+                        x: -1280,
+                        y: 0,
+                        w: 1280,
+                        h: 720,
+                    }),
+                    mode: Some(Mode {
+                        width: 2560,
+                        height: 1440,
+                        refresh: 60000,
+                    }),
+                    primary: false,
+                    requested: true,
+                    rotation: Default::default(),
+                },
+            ],
+            virtual_displays: false,
             modes: &[mode],
             current: mode,
             direct: false,
@@ -5198,8 +7671,17 @@ mod tests {
             audio: Default::default(),
             wifi: Default::default(),
             bluetooth: Default::default(),
-            hot_corners: [crate::hot_corners::HotAction::Launchpad, Default::default(), Default::default(), crate::hot_corners::HotAction::Lock],
-            night: crate::night::Preferences { manual: false, schedule: Some((1320, 420)), kelvin: 3400 },
+            hot_corners: [
+                crate::hot_corners::HotAction::Launchpad,
+                Default::default(),
+                Default::default(),
+                crate::hot_corners::HotAction::Lock,
+            ],
+            night: crate::night::Preferences {
+                manual: false,
+                schedule: Some((1320, 420)),
+                kelvin: 3400,
+            },
             night_active: true,
             notify_apps: &apps,
             sticky_keys: false,
@@ -5210,11 +7692,27 @@ mod tests {
         let mut context = context;
         context.audio = crate::controls::Audio {
             default: "speakers".into(),
-            sinks: vec![crate::controls::Sink { name:"speakers".into(), label:"Встроенные динамики".into(), channels:vec![32768,32768], ..Default::default() }],
+            sinks: vec![crate::controls::Sink {
+                name: "speakers".into(),
+                label: "Встроенные динамики".into(),
+                channels: vec![32768, 32768],
+                ..Default::default()
+            }],
             default_source: "builtin".into(),
             sources: vec![
-                crate::controls::Sink {name:"builtin".into(),label:"Встроенный микрофон".into(),channels:vec![49152,24576],unplugged:true,..Default::default()},
-                crate::controls::Sink {name:"usb".into(),label:"USB · Студийный микрофон".into(),channels:vec![32768],..Default::default()},
+                crate::controls::Sink {
+                    name: "builtin".into(),
+                    label: "Встроенный микрофон".into(),
+                    channels: vec![49152, 24576],
+                    unplugged: true,
+                    ..Default::default()
+                },
+                crate::controls::Sink {
+                    name: "usb".into(),
+                    label: "USB · Студийный микрофон".into(),
+                    channels: vec![32768],
+                    ..Default::default()
+                },
             ],
             ..Default::default()
         };
@@ -5337,17 +7835,24 @@ mod tests {
             error: None,
         };
         {
-            use smithay::input::keyboard::keysyms;
             use crate::controls::Control as Net;
-            let mut panel = Panel { page: Page::Network, ..Default::default() };
+            use smithay::input::keyboard::keysyms;
+            let mut panel = Panel {
+                page: Page::Network,
+                ..Default::default()
+            };
             let controls = panel.controls(800.0, 540.0, &context);
-            assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::WifiPassword(n)) if n.label == "Гостевая сеть")));
+            assert!(controls.iter().any(
+                |c| matches!(&c.action, Some(Action::WifiPassword(n)) if n.label == "Гостевая сеть")
+            ));
             assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::Network(Net::SetAutoconnect { profile, autoconnect: false })) if profile == "/settings/1")));
             assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::Network(Net::ForgetConnection(p))) if p == "/settings/2")));
             assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::Network(Net::ConnectVpn(p))) if p == "/settings/wg0")));
             panel.wifi_target = Some(context.wifi.networks[1].clone());
             assert!(panel.editing());
-            assert!(panel.edit_key(keysyms::KEY_Return, None, false, false).is_none());
+            assert!(panel
+                .edit_key(keysyms::KEY_Return, None, false, false)
+                .is_none());
             for ch in "correct-horse-battery".chars() {
                 panel.edit_key(0, Some(ch), false, false);
             }
@@ -5362,10 +7867,17 @@ mod tests {
         }
         {
             use crate::controls::Control as Bt;
-            let panel = Panel { page: Page::Bluetooth, ..Default::default() };
+            let panel = Panel {
+                page: Page::Bluetooth,
+                ..Default::default()
+            };
             let controls = panel.controls(800.0, 540.0, &context);
-            assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::Bluetooth(Bt::Bluetooth(false))))));
-            assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::Bluetooth(Bt::ScanBluetooth)))));
+            assert!(controls
+                .iter()
+                .any(|c| matches!(&c.action, Some(Action::Bluetooth(Bt::Bluetooth(false))))));
+            assert!(controls
+                .iter()
+                .any(|c| matches!(&c.action, Some(Action::Bluetooth(Bt::ScanBluetooth)))));
             assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::Bluetooth(Bt::DisconnectBluetooth(p))) if p == "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_01")));
             assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::Bluetooth(Bt::ConnectBluetooth(p))) if p == "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_02")));
             assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::Bluetooth(Bt::ForgetBluetooth(p))) if p == "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_02")));
@@ -5374,15 +7886,18 @@ mod tests {
             // A trusted device whose bond was lost stays under «Мои устройства» and can be
             // forgotten; a pending attempt offers «Отменить» instead of a dead button.
             let saved_bluetooth = context.bluetooth.clone();
-            context.bluetooth.devices.push(crate::controls::bluetooth::BtDevice {
-                path: "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_04".into(),
-                adapter: "/org/bluez/hci0".into(),
-                address: "AA:BB:CC:DD:EE:04".into(),
-                name: "CMF Buds Pro 2".into(),
-                icon: "audio-headset".into(),
-                trusted: true,
-                ..Default::default()
-            });
+            context
+                .bluetooth
+                .devices
+                .push(crate::controls::bluetooth::BtDevice {
+                    path: "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_04".into(),
+                    adapter: "/org/bluez/hci0".into(),
+                    address: "AA:BB:CC:DD:EE:04".into(),
+                    name: "CMF Buds Pro 2".into(),
+                    icon: "audio-headset".into(),
+                    trusted: true,
+                    ..Default::default()
+                });
             context.bluetooth.connecting = Some("/org/bluez/hci0/dev_AA_BB_CC_DD_EE_04".into());
             let controls = panel.controls(800.0, 540.0, &context);
             assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::Bluetooth(Bt::ForgetBluetooth(p))) if p == "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_04")));
@@ -5394,38 +7909,89 @@ mod tests {
         }
         {
             use crate::theme::{AccentColor, TextSize};
-            let panel = Panel { page: Page::Appearance, ..Default::default() };
+            let panel = Panel {
+                page: Page::Appearance,
+                ..Default::default()
+            };
             let controls = panel.controls(800.0, 540.0, &context);
             for color in AccentColor::ALL {
-                assert!(controls.iter().any(|c| matches!(c.action, Some(Action::AccentColor(ac)) if ac == color)));
-                assert!(controls.iter().any(|c| matches!(c.action, Some(Action::HighlightColor(Some(hc))) if hc == color)));
+                assert!(controls
+                    .iter()
+                    .any(|c| matches!(c.action, Some(Action::AccentColor(ac)) if ac == color)));
+                assert!(controls.iter().any(
+                    |c| matches!(c.action, Some(Action::HighlightColor(Some(hc))) if hc == color)
+                ));
             }
-            assert!(controls.iter().any(|c| matches!(c.action, Some(Action::HighlightColor(None)))));
+            assert!(controls
+                .iter()
+                .any(|c| matches!(c.action, Some(Action::HighlightColor(None)))));
             for ts in TextSize::ALL {
-                assert!(controls.iter().any(|c| matches!(c.action, Some(Action::TextSize(s)) if s == ts)));
+                assert!(controls
+                    .iter()
+                    .any(|c| matches!(c.action, Some(Action::TextSize(s)) if s == ts)));
             }
-            let acc_panel = Panel { page: Page::Accessibility, ..Default::default() };
+            let acc_panel = Panel {
+                page: Page::Accessibility,
+                ..Default::default()
+            };
             let acc_controls = acc_panel.controls(800.0, 540.0, &context);
             for ts in TextSize::ALL {
-                assert!(acc_controls.iter().any(|c| matches!(c.action, Some(Action::TextSize(s)) if s == ts)));
+                assert!(acc_controls
+                    .iter()
+                    .any(|c| matches!(c.action, Some(Action::TextSize(s)) if s == ts)));
             }
-            assert!(acc_controls.iter().any(|c| matches!(c.action, Some(Action::HighContrast))));
-            assert!(acc_controls.iter().any(|c| matches!(c.action, Some(Action::ReduceTransparency))));
-            assert!(acc_controls.iter().any(|c| matches!(c.action, Some(Action::StickyKeys))));
-            let lang_panel = Panel { page: Page::Language, ..Default::default() };
+            assert!(acc_controls
+                .iter()
+                .any(|c| matches!(c.action, Some(Action::HighContrast))));
+            assert!(acc_controls
+                .iter()
+                .any(|c| matches!(c.action, Some(Action::ReduceTransparency))));
+            assert!(acc_controls
+                .iter()
+                .any(|c| matches!(c.action, Some(Action::StickyKeys))));
+            let lang_panel = Panel {
+                page: Page::Language,
+                ..Default::default()
+            };
             let lang_controls = lang_panel.controls(800.0, 540.0, &context);
             for l in crate::theme::Lang::ALL {
-                assert!(lang_controls.iter().any(|c| matches!(c.action, Some(Action::Language(lang)) if lang == l)));
+                assert!(lang_controls
+                    .iter()
+                    .any(|c| matches!(c.action, Some(Action::Language(lang)) if lang == l)));
             }
-            assert!(lang_controls.iter().any(|c| matches!(c.action, Some(Action::ChoiceMenu(Some(Choice::Region))))));
-            let menu = Panel { page: Page::Language, choice_menu: Some(Choice::Region), ..Default::default() }.controls(800.0, 540.0, &context);
-            let items = menu.iter().filter(|c| matches!(c.action, Some(Action::SetChoice(Choice::Region, _)))).count();
-            assert_eq!(items, crate::theme::Region::ALL.len(), "every region is offered in the pop-up");
-            assert!(lang_controls.iter().any(|c| matches!(c.action, Some(Action::Use24HourTime))));
-            assert!(lang_controls.iter().any(|c| matches!(c.action, Some(Action::FirstWeekdayMonday(true)))));
-            assert!(lang_controls.iter().any(|c| matches!(c.action, Some(Action::FirstWeekdayMonday(false)))));
-            assert!(lang_controls.iter().any(|c| matches!(c.action, Some(Action::MetricUnits(true)))));
-            assert!(lang_controls.iter().any(|c| matches!(c.action, Some(Action::MetricUnits(false)))));
+            assert!(lang_controls
+                .iter()
+                .any(|c| matches!(c.action, Some(Action::ChoiceMenu(Some(Choice::Region))))));
+            let menu = Panel {
+                page: Page::Language,
+                choice_menu: Some(Choice::Region),
+                ..Default::default()
+            }
+            .controls(800.0, 540.0, &context);
+            let items = menu
+                .iter()
+                .filter(|c| matches!(c.action, Some(Action::SetChoice(Choice::Region, _))))
+                .count();
+            assert_eq!(
+                items,
+                crate::theme::Region::ALL.len(),
+                "every region is offered in the pop-up"
+            );
+            assert!(lang_controls
+                .iter()
+                .any(|c| matches!(c.action, Some(Action::Use24HourTime))));
+            assert!(lang_controls
+                .iter()
+                .any(|c| matches!(c.action, Some(Action::FirstWeekdayMonday(true)))));
+            assert!(lang_controls
+                .iter()
+                .any(|c| matches!(c.action, Some(Action::FirstWeekdayMonday(false)))));
+            assert!(lang_controls
+                .iter()
+                .any(|c| matches!(c.action, Some(Action::MetricUnits(true)))));
+            assert!(lang_controls
+                .iter()
+                .any(|c| matches!(c.action, Some(Action::MetricUnits(false)))));
         }
         context.system.apps = std::sync::Arc::new(vec![
             crate::system_preferences::DesktopApp {
@@ -5461,12 +8027,17 @@ mod tests {
         ]);
         {
             use smithay::input::keyboard::keysyms;
-            let mut panel = Panel { page: Page::Defaults, ..Default::default() };
+            let mut panel = Panel {
+                page: Page::Defaults,
+                ..Default::default()
+            };
             let controls = panel.controls(800.0, 540.0, &context);
             assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::ToggleAutostart { id, enabled: false }) if id == "feather-notes.desktop")));
             assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::ToggleAutostart { id, enabled: true }) if id == "org.telegram.desktop")));
             assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::RemoveAutostart(id)) if id == "feather-notes.desktop")));
-            assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::AutostartPicker(true)))));
+            assert!(controls
+                .iter()
+                .any(|c| matches!(&c.action, Some(Action::AutostartPicker(true)))));
             panel.autostart_picker = true;
             assert!(panel.editing());
             for ch in "заметки".chars() {
@@ -5482,19 +8053,37 @@ mod tests {
             assert!(!panel.editing());
         }
         {
-            use smithay::input::keyboard::keysyms;
             use crate::file_portal::ScreenCapturePolicy;
-            let mut panel = Panel { page: Page::Privacy, ..Default::default() };
+            use smithay::input::keyboard::keysyms;
+            let mut panel = Panel {
+                page: Page::Privacy,
+                ..Default::default()
+            };
             let controls = panel.controls(800.0, 540.0, &context);
-            assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::ScreenCapturePolicy(ScreenCapturePolicy::Ask)))));
-            assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::ScreenCapturePolicy(ScreenCapturePolicy::Allow)))));
-            assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::ScreenCapturePolicy(ScreenCapturePolicy::Deny)))));
-            assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::ScreenCaptureCursor))));
+            assert!(controls.iter().any(|c| matches!(
+                &c.action,
+                Some(Action::ScreenCapturePolicy(ScreenCapturePolicy::Ask))
+            )));
+            assert!(controls.iter().any(|c| matches!(
+                &c.action,
+                Some(Action::ScreenCapturePolicy(ScreenCapturePolicy::Allow))
+            )));
+            assert!(controls.iter().any(|c| matches!(
+                &c.action,
+                Some(Action::ScreenCapturePolicy(ScreenCapturePolicy::Deny))
+            )));
+            assert!(controls
+                .iter()
+                .any(|c| matches!(&c.action, Some(Action::ScreenCaptureCursor))));
             assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::ToggleScreenCaptureApp(id)) if id == "com.obsproject.Studio")));
             assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::ToggleScreenCaptureApp(id)) if id == "org.mozilla.firefox")));
             assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::RemoveScreenCaptureApp(id)) if id == "com.obsproject.Studio")));
-            assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::ClearScreenCaptureApps))));
-            assert!(controls.iter().any(|c| matches!(&c.action, Some(Action::ScreenCapturePicker(true)))));
+            assert!(controls
+                .iter()
+                .any(|c| matches!(&c.action, Some(Action::ClearScreenCaptureApps))));
+            assert!(controls
+                .iter()
+                .any(|c| matches!(&c.action, Some(Action::ScreenCapturePicker(true)))));
             panel.privacy_picker = true;
             assert!(panel.editing());
             for ch in "заметки".chars() {
@@ -5511,40 +8100,88 @@ mod tests {
         }
         {
             use crate::controls::Control as Audio;
-            let mut panel = Panel { page:Page::Sound, ..Default::default() };
+            let mut panel = Panel {
+                page: Page::Sound,
+                ..Default::default()
+            };
             let controls = panel.controls(800.0, 540.0, &context);
             assert!(controls.iter().any(|c| c.detail == "Разъём не подключён"));
-            let volume = controls.iter().find(|c| matches!(c.action, Some(Action::Audio(Audio::InputVolume { .. })))).unwrap();
-            panel.scroll=(volume.rect.y-300.0).max(0.0);
-            let controls=panel.controls(800.0,540.0,&context);
-            let r=controls.iter().find(|c| matches!(c.action,Some(Action::Audio(Audio::InputVolume { .. })))).unwrap().rect;
-            for (fraction, expected) in [(0.0,0.0),(0.4,0.4),(1.0,1.0)] {
-                let action = panel.hit(r.x+10.0+(r.w-20.0)*fraction, r.y+10.0, 800.0,540.0,&context);
-                assert!(matches!(action, Some(Action::Audio(Audio::InputVolume { source, value })) if source=="builtin" && (value-expected).abs()<0.001));
+            let volume = controls
+                .iter()
+                .find(|c| matches!(c.action, Some(Action::Audio(Audio::InputVolume { .. }))))
+                .unwrap();
+            panel.scroll = (volume.rect.y - 300.0).max(0.0);
+            let controls = panel.controls(800.0, 540.0, &context);
+            let r = controls
+                .iter()
+                .find(|c| matches!(c.action, Some(Action::Audio(Audio::InputVolume { .. }))))
+                .unwrap()
+                .rect;
+            for (fraction, expected) in [(0.0, 0.0), (0.4, 0.4), (1.0, 1.0)] {
+                let action = panel.hit(
+                    r.x + 10.0 + (r.w - 20.0) * fraction,
+                    r.y + 10.0,
+                    800.0,
+                    540.0,
+                    &context,
+                );
+                assert!(
+                    matches!(action, Some(Action::Audio(Audio::InputVolume { source, value })) if source=="builtin" && (value-expected).abs()<0.001)
+                );
             }
-            panel.audio_drag = Some((r, Audio::InputVolume { source:"builtin".into(), value:0.5 }));
-            assert!(panel.audio_motion(r.x+r.w+100.0).is_some());
-            assert_eq!(panel.audio_volume(&context.audio.sources[0],true),1.0);
-            assert!(matches!(panel.audio_release(),Some(Action::Audio(Audio::InputVolume { value:1.0, .. }))));
+            panel.audio_drag = Some((
+                r,
+                Audio::InputVolume {
+                    source: "builtin".into(),
+                    value: 0.5,
+                },
+            ));
+            assert!(panel.audio_motion(r.x + r.w + 100.0).is_some());
+            assert_eq!(panel.audio_volume(&context.audio.sources[0], true), 1.0);
+            assert!(matches!(
+                panel.audio_release(),
+                Some(Action::Audio(Audio::InputVolume { value: 1.0, .. }))
+            ));
             assert!(panel.audio_motion(r.x).is_none());
-            panel.audio_drag = Some((r, Audio::InputVolume {source:"builtin".into(),value:0.2}));
-            let sent = (1..=20).filter_map(|step| panel.audio_motion(r.x+10.0+(r.w-20.0)*(0.2+step as f32*0.005))).count();
+            panel.audio_drag = Some((
+                r,
+                Audio::InputVolume {
+                    source: "builtin".into(),
+                    value: 0.2,
+                },
+            ));
+            let sent = (1..=20)
+                .filter_map(|step| {
+                    panel.audio_motion(r.x + 10.0 + (r.w - 20.0) * (0.2 + step as f32 * 0.005))
+                })
+                .count();
             assert!(sent>=3,"slow motion must compare against the last command, not the preceding pointer event");
             assert!(panel.audio_release().is_some());
             assert!(panel.audio_sent_volume.is_none());
             let audio = std::mem::take(&mut context.audio);
-            context.audio.input_error=Some("Звуковая служба недоступна".into());
-            let controls = panel.controls(800.0,540.0,&context);
-            assert!(controls.iter().any(|c| c.label.contains("Микрофоны не найдены")));
-            assert!(controls.iter().any(|c| c.label=="Звуковая служба недоступна"));
-            assert!(!controls.iter().any(|c| matches!(c.action,Some(Action::Audio(Audio::InputVolume { .. } | Audio::InputMute { .. } | Audio::Input(_))))));
-            context.audio=audio;
+            context.audio.input_error = Some("Звуковая служба недоступна".into());
+            let controls = panel.controls(800.0, 540.0, &context);
+            assert!(controls
+                .iter()
+                .any(|c| c.label.contains("Микрофоны не найдены")));
+            assert!(controls
+                .iter()
+                .any(|c| c.label == "Звуковая служба недоступна"));
+            assert!(!controls.iter().any(|c| matches!(
+                c.action,
+                Some(Action::Audio(
+                    Audio::InputVolume { .. } | Audio::InputMute { .. } | Audio::Input(_)
+                ))
+            )));
+            context.audio = audio;
         }
         let mut fonts = FontSystem::new();
         for scale in [1.0, 1.25, 2.0] {
             for dark in [false, true] {
                 // FEATHER_SETTINGS_LANG=en|de|… renders the fixtures in another language.
-                let lang = std::env::var("FEATHER_SETTINGS_LANG").ok().and_then(|l| crate::theme::Lang::parse(&l));
+                let lang = std::env::var("FEATHER_SETTINGS_LANG")
+                    .ok()
+                    .and_then(|l| crate::theme::Lang::parse(&l));
                 if let Some(l) = lang {
                     feather_ui::scale::set_lang(l);
                 }
@@ -5562,20 +8199,69 @@ mod tests {
                     false,
                     || {
                         let overlays = [
-                            Panel { page: Page::Keyboard, adding: true, ..Default::default() },
-                            Panel { page: Page::Keyboard, scroll: 640.0, ..Default::default() },
-                            Panel { page: Page::Keyboard, scroll: 640.0, choice_menu: Some(Choice::TypingProfile), ..Default::default() },
-                            Panel { page: Page::Defaults, apps_picker: Some(crate::system_preferences::DefaultKind::Browser), ..Default::default() },
-                            Panel { page: Page::Defaults, autostart_picker: true, ..Default::default() },
-                            Panel { page: Page::Privacy, privacy_picker: true, ..Default::default() },
-                            Panel { page: Page::DateTime, zone_picker: true, ..Default::default() },
+                            Panel {
+                                page: Page::Keyboard,
+                                adding: true,
+                                ..Default::default()
+                            },
+                            Panel {
+                                page: Page::Keyboard,
+                                scroll: 640.0,
+                                ..Default::default()
+                            },
+                            Panel {
+                                page: Page::Keyboard,
+                                scroll: 640.0,
+                                choice_menu: Some(Choice::TypingProfile),
+                                ..Default::default()
+                            },
+                            Panel {
+                                page: Page::Defaults,
+                                apps_picker: Some(crate::system_preferences::DefaultKind::Browser),
+                                ..Default::default()
+                            },
+                            Panel {
+                                page: Page::Defaults,
+                                autostart_picker: true,
+                                ..Default::default()
+                            },
+                            Panel {
+                                page: Page::Privacy,
+                                privacy_picker: true,
+                                ..Default::default()
+                            },
+                            Panel {
+                                page: Page::DateTime,
+                                zone_picker: true,
+                                ..Default::default()
+                            },
                             // Hover: sidebar «Дисплеи» and, below, nothing else lit
-                            Panel { page: Page::Desktop, pointer: Some((100.0, 100.0)), ..Default::default() },
+                            Panel {
+                                page: Page::Desktop,
+                                pointer: Some((100.0, 100.0)),
+                                ..Default::default()
+                            },
                             // Wallpaper gallery and gradients under the card
-                            Panel { page: Page::Desktop, scroll: 380.0, ..Default::default() },
-                            Panel { page: Page::Sound, scroll: 440.0, ..Default::default() },
-                            Panel { page: Page::Power, choice_menu: Some(Choice::Idle(1)), ..Default::default() },
-                            Panel { page: Page::Language, choice_menu: Some(Choice::Region), ..Default::default() },
+                            Panel {
+                                page: Page::Desktop,
+                                scroll: 380.0,
+                                ..Default::default()
+                            },
+                            Panel {
+                                page: Page::Sound,
+                                scroll: 440.0,
+                                ..Default::default()
+                            },
+                            Panel {
+                                page: Page::Power,
+                                choice_menu: Some(Choice::Idle(1)),
+                                ..Default::default()
+                            },
+                            Panel {
+                                page: Page::Language,
+                                choice_menu: Some(Choice::Region),
+                                ..Default::default()
+                            },
                             Panel {
                                 page: Page::Network,
                                 wifi_target: Some(context.wifi.networks[1].clone()),
@@ -5585,12 +8271,19 @@ mod tests {
                         ];
                         for (n, panel) in Page::ALL
                             .into_iter()
-                            .map(|page| Panel { page, ..Default::default() })
+                            .map(|page| Panel {
+                                page,
+                                ..Default::default()
+                            })
                             .chain(overlays)
                             .enumerate()
                         {
                             let page = panel.page;
-                            let page = if n >= Page::ALL.len() { format!("{page:?}-overlay{}", n - Page::ALL.len()) } else { format!("{page:?}") };
+                            let page = if n >= Page::ALL.len() {
+                                format!("{page:?}-overlay{}", n - Page::ALL.len())
+                            } else {
+                                format!("{page:?}")
+                            };
                             let mut pixels = tiny_skia::Pixmap::new(
                                 (800.0 * scale) as u32,
                                 (568.0 * scale) as u32,
@@ -5610,7 +8303,14 @@ mod tests {
                                 .into_iter()
                                 .filter(|c| c.action.is_some() && c.rect.y + c.rect.h / 2.0 < 540.0)
                                 // Under a sheet or menu only the overlay itself is clickable.
-                                .filter(|c| n < Page::ALL.len() || (c.fixed && !matches!(c.style, Style::Sidebar(..) | Style::Scrim(_))))
+                                .filter(|c| {
+                                    n < Page::ALL.len()
+                                        || (c.fixed
+                                            && !matches!(
+                                                c.style,
+                                                Style::Sidebar(..) | Style::Scrim(_)
+                                            ))
+                                })
                             {
                                 let r = control.rect;
                                 assert!(
@@ -5654,7 +8354,8 @@ mod tests {
         let c = Context {
             system: Default::default(),
             pointer: Default::default(),
-            power:Default::default(),power_ready:false,
+            power: Default::default(),
+            power_ready: false,
             pointer_managed: true,
             keyboard: &keyboard,
             active: 0,
@@ -5667,6 +8368,7 @@ mod tests {
             xwayland_hidpi: true,
             display_name: "Window",
             monitors: Vec::new(),
+            virtual_displays: false,
             modes: &[mode],
             current: mode,
             direct: false,
@@ -5682,8 +8384,17 @@ mod tests {
             audio: Default::default(),
             wifi: Default::default(),
             bluetooth: Default::default(),
-            hot_corners: [crate::hot_corners::HotAction::Launchpad, Default::default(), Default::default(), crate::hot_corners::HotAction::Lock],
-            night: crate::night::Preferences { manual: false, schedule: Some((1320, 420)), kelvin: 3400 },
+            hot_corners: [
+                crate::hot_corners::HotAction::Launchpad,
+                Default::default(),
+                Default::default(),
+                crate::hot_corners::HotAction::Lock,
+            ],
+            night: crate::night::Preferences {
+                manual: false,
+                schedule: Some((1320, 420)),
+                kelvin: 3400,
+            },
             night_active: true,
             notify_apps: &[],
             sticky_keys: false,
@@ -5710,7 +8421,11 @@ mod tests {
 
     #[test]
     fn picker_scrolls_independently_from_page_and_resets_on_search() {
-        let mode = Mode { width: 1280, height: 800, refresh: 60000 };
+        let mode = Mode {
+            width: 1280,
+            height: 800,
+            refresh: 60000,
+        };
         let mut sys = crate::system_preferences::State::default();
         sys.time.available = true;
         sys.zones = std::sync::Arc::new((0..20).map(|i| format!("Region/City_{i:02}")).collect());
@@ -5743,6 +8458,7 @@ mod tests {
             xwayland_hidpi: true,
             display_name: "Window",
             monitors: Vec::new(),
+            virtual_displays: false,
             modes: &[mode],
             current: mode,
             direct: false,
@@ -5759,7 +8475,11 @@ mod tests {
             wifi: Default::default(),
             bluetooth: Default::default(),
             hot_corners: Default::default(),
-            night: crate::night::Preferences { manual: false, schedule: Some((1320, 420)), kelvin: 3400 },
+            night: crate::night::Preferences {
+                manual: false,
+                schedule: Some((1320, 420)),
+                kelvin: 3400,
+            },
             night_active: true,
             notify_apps: &[],
             sticky_keys: false,
@@ -5809,7 +8529,11 @@ mod tests {
         keyboard.typing_sound = true;
         keyboard.typing_profile = crate::typing_sound::TypingProfile::Topre;
         keyboard.typing_volume = 75;
-        let mode = Mode { width: 1920, height: 1080, refresh: 60000 };
+        let mode = Mode {
+            width: 1920,
+            height: 1080,
+            refresh: 60000,
+        };
         let c = Context {
             system: Default::default(),
             pointer: Default::default(),
@@ -5828,6 +8552,7 @@ mod tests {
             display_name: "DP-1",
             modes: std::slice::from_ref(&mode),
             monitors: Vec::new(),
+            virtual_displays: false,
             current: mode,
             direct: false,
             wallpaper: WallpaperTheme::for_appearance(Appearance::Light),
@@ -5863,8 +8588,12 @@ mod tests {
         panel.scroll = (toggle.rect.y - 120.0).max(0.0);
 
         let scrolled = panel.controls(800.0, 540.0, &c);
-        assert!(scrolled.iter().any(|i| matches!(i.action, Some(Action::TypingMuteGames))));
-        assert!(scrolled.iter().any(|i| matches!(i.action, Some(Action::PreviewTypingSound))));
+        assert!(scrolled
+            .iter()
+            .any(|i| matches!(i.action, Some(Action::TypingMuteGames))));
+        assert!(scrolled
+            .iter()
+            .any(|i| matches!(i.action, Some(Action::PreviewTypingSound))));
 
         let vol_rect = scrolled
             .iter()
@@ -5899,6 +8628,9 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(menu_items.len(), crate::typing_sound::TypingProfile::ALL.len());
+        assert_eq!(
+            menu_items.len(),
+            crate::typing_sound::TypingProfile::ALL.len()
+        );
     }
 }
