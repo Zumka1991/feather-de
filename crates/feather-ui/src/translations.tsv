@@ -182,10 +182,36 @@ ABC — США	ABC — U.S.	ABC — EE. UU.	ABC — USA	ABC — États-Unis	ABC 
 Для левой руки	For left-handed use	Para zurdos	Für Linkshänder	Pour gauchers	适合左手使用
 Как в системе	System Default	Predeterminado del sistema	Systemstandard	Valeur système	系统默认
 # ── Displays ──
+Нет подключённых дисплеев	No displays connected	No hay pantallas conectadas	Keine Displays angeschlossen	Aucun écran connecté	未连接显示器
 Основной	Main	Principal	Hauptmonitor	Principal	主显示器
+Дополнительный	Secondary	Secundaria	Sekundär	Secondaire	副显示器
+Временно включён	Temporarily on	Activada temporalmente	Vorübergehend an	Activé temporairement	临时开启
+Не активирован	Not active	Sin activar	Nicht aktiviert	Non activé	未激活
+Использовать дисплей	Use Display	Usar pantalla	Display verwenden	Utiliser l’écran	使用此显示器
+Оставить включённым	Keep On	Mantener activada	Eingeschaltet lassen	Laisser allumé	保持开启
+Дисплей включён временно	This display is temporarily on	Esta pantalla está activada temporalmente	Dieses Display ist vorübergehend eingeschaltet	Cet écran est activé temporairement	此显示器已临时开启
+Последний активный дисплей	Last active display	Última pantalla activa	Letztes aktives Display	Dernier écran actif	最后一个活动显示器
+Нет доступных режимов	No modes available	No hay modos disponibles	Keine Modi verfügbar	Aucun mode disponible	没有可用的显示模式
+Поворот	Rotation	Rotación	Drehung	Rotation	旋转
 Сделать основным	Use as Main Display	Usar como pantalla principal	Als Hauptmonitor	Écran principal	用作主显示器
 Расположение	Arrangement	Disposición	Anordnung	Disposition	排列
+Неактивные дисплеи	Inactive Displays	Pantallas inactivas	Inaktive Displays	Écrans inactifs	未启用的显示器
+Относительно основного дисплея	Relative to the main display	Con respecto a la pantalla principal	Relativ zum Hauptmonitor	Par rapport à l’écran principal	相对于主显示器
+Занято: {}	Occupied: {}	Ocupado: {}	Belegt: {}	Occupé : {}	已被占用：{}
+Прервёт доступ к другому дисплею: {}	Would isolate another display: {}	Dejaría otra pantalla aislada: {}	Würde ein anderes Display abtrennen: {}	Isolerait un autre écran : {}	会使另一个显示器无法到达：{}
+Перенос оставит другой дисплей без общего края	The move would leave another display without a shared edge	El movimiento dejaría otra pantalla sin un borde compartido	Durch das Verschieben hätte ein anderes Display keine gemeinsame Kante mehr	Le déplacement laisserait un autre écran sans bord commun	移动后另一个显示器将失去相邻边缘
+Соседние дисплеи могут сдвинуться, чтобы сохранить общий край.	Nearby displays may move to keep a shared edge.	Las pantallas cercanas pueden desplazarse para mantener un borde compartido.	Benachbarte Displays können sich verschieben, damit ein gemeinsamer Rand erhalten bleibt.	Les écrans voisins peuvent se déplacer pour conserver un bord commun.	相邻显示器可能会移动，以保持边缘相接。
 Сверху	Above	Arriba	Oben	Au-dessus	上方
+Подключить Virtual-3	Connect Virtual-3	Conectar Virtual-3	Virtual-3 anschließen	Connecter Virtual-3	连接 Virtual-3
+Отсоединить Virtual-3	Disconnect Virtual-3	Desconectar Virtual-3	Virtual-3 trennen	Déconnecter Virtual-3	断开 Virtual-3
+Последний активный дисплей должен оставаться включённым	The last active display must stay on	La última pantalla activa debe permanecer encendida	Das letzte aktive Display muss eingeschaltet bleiben	Le dernier écran actif doit rester allumé	最后一个活动显示器必须保持开启
+Дисплей больше не подключён	The display is no longer connected	La pantalla ya no está conectada	Das Display ist nicht mehr angeschlossen	L’écran n’est plus connecté	显示器已断开连接
+Видеокарта больше не подключена	The graphics card is no longer connected	La tarjeta gráfica ya no está conectada	Die Grafikkarte ist nicht mehr angeschlossen	La carte graphique n’est plus connectée	显卡已断开连接
+Достигнут предел активных дисплеев ({})	The limit of {} active displays has been reached	Se ha alcanzado el límite de {} pantallas activas	Die Grenze von {} aktiven Displays wurde erreicht	La limite de {} écrans actifs est atteinte	已达到活动显示器数量上限（{}）
+Для {} нет свободного CRTC	No free CRTC for {}	No hay un CRTC libre para {}	Kein freier CRTC für {}	Aucun CRTC libre pour {}	没有可供 {} 使用的 CRTC
+{}: нет поддерживаемых режимов	{}: no supported display modes	{}: no hay modos de pantalla compatibles	{}: keine unterstützten Anzeigemodi	{} : aucun mode d’affichage pris en charge	{}：没有受支持的显示模式
+{}: не удалось включить дисплей: {}	Couldn’t turn on {}: {}	No se pudo encender {}: {}	{} konnte nicht eingeschaltet werden: {}	Impossible d’allumer {} : {}	无法开启 {}：{}
+Не удалось выключить {}: {}	Couldn’t turn off {}: {}	No se pudo apagar {}: {}	{} konnte nicht ausgeschaltet werden: {}	Impossible d’éteindre {} : {}	无法关闭 {}：{}
 Меню и Dock — на основном экране. Масштаб общий для всех дисплеев.	The menu bar and Dock are on the main display. Scaling is shared by all displays.	La barra de menús y el Dock están en la pantalla principal. La escala es común a todas.	Menüleiste und Dock befinden sich auf dem Hauptmonitor. Die Skalierung gilt für alle Displays.	La barre des menus et le Dock sont sur l’écran principal. L’échelle est commune à tous les écrans.	菜单栏和程序坞位于主显示器。所有显示器共用同一缩放。
 Масштаб интерфейса	Interface Scale	Escala de la interfaz	Skalierung der Oberfläche	Échelle de l’interface	界面缩放
 Крупнее  ·  Больше места	Larger Text  ·  More Space	Texto más grande  ·  Más espacio	Größerer Text  ·  Mehr Platz	Texte plus grand  ·  Plus d’espace	更大字体  ·  更多空间

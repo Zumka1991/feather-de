@@ -23,8 +23,8 @@ use crate::text::FontSystem;
 use crate::theme::{
     appearance, draw_feather_logo, fill_circle, fill_rounded_rect, fill_squircle_gradient, palette,
     render_shadow_tile, rgba, stroke_circle, stroke_line, stroke_rounded_rect, to_phys, ui_scale,
-    Appearance, SHADOW_PAD, TITLEBAR_HEIGHT, TOP_BAR_HEIGHT, TRAFFIC_CENTERS,
-    TRAFFIC_RADIUS, WINDOW_CORNER_RADIUS,
+    Appearance, SHADOW_PAD, TITLEBAR_HEIGHT, TOP_BAR_HEIGHT, TRAFFIC_CENTERS, TRAFFIC_RADIUS,
+    WINDOW_CORNER_RADIUS,
 };
 
 /// Width of the invisible grab band outside a window used for edge resizing
@@ -644,7 +644,8 @@ impl ManagedWindow {
 
     pub fn has_titlebar(&self) -> bool {
         // On the Подложка windows go bare; a built-in window's bar is part of its own picture
-        self.is_builtin() || (self.ssd && !self.fullscreen && self.space != crate::scratch::SCRATCH_SPACE)
+        self.is_builtin()
+            || (self.ssd && !self.fullscreen && self.space != crate::scratch::SCRATCH_SPACE)
     }
 
     pub fn titlebar_h(&self) -> i32 {
@@ -765,15 +766,24 @@ impl ManagedWindow {
         }
     }
 
-    fn translate_monitor(&mut self,dx:i32,dy:i32){
-        self.x+=dx;self.y+=dy;
-        if let Some((x,y,_,_))=&mut self.saved_rect{*x+=dx;*y+=dy;}
+    fn translate_monitor(&mut self, dx: i32, dy: i32) {
+        self.x += dx;
+        self.y += dy;
+        if let Some((x, y, _, _)) = &mut self.saved_rect {
+            *x += dx;
+            *y += dy;
+        }
     }
     /// The id a client has set so far: known before its first commit is processed
     pub fn sync_app_id(&mut self) {
-        let Some(surface) = self.wl_surface().cloned() else { return };
+        let Some(surface) = self.wl_surface().cloned() else {
+            return;
+        };
         let id = with_states(&surface, |states| {
-            states.data_map.get::<XdgToplevelSurfaceData>().and_then(|data| data.lock().unwrap().app_id.clone())
+            states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .and_then(|data| data.lock().unwrap().app_id.clone())
         });
         if let Some(id) = id.filter(|id| !id.is_empty()) {
             self.app_id = id;
@@ -786,7 +796,12 @@ impl ManagedWindow {
             self.tile_free = if self.maximized {
                 self.saved_rect
             } else {
-                (self.width > 0 && self.height > 0).then_some((self.x, self.y, self.width, self.height))
+                (self.width > 0 && self.height > 0).then_some((
+                    self.x,
+                    self.y,
+                    self.width,
+                    self.height,
+                ))
             };
         }
         if self.maximized {
@@ -805,7 +820,12 @@ impl ManagedWindow {
             self.tile_free = if self.maximized {
                 self.saved_rect
             } else {
-                (self.width > 0 && self.height > 0).then_some((self.x, self.y, self.width, self.height))
+                (self.width > 0 && self.height > 0).then_some((
+                    self.x,
+                    self.y,
+                    self.width,
+                    self.height,
+                ))
             };
         }
         if self.maximized {
@@ -843,7 +863,12 @@ impl ManagedWindow {
             self.tile_free = if self.maximized {
                 self.saved_rect
             } else {
-                (self.width > 0 && self.height > 0).then_some((self.x, self.y, self.width, self.height))
+                (self.width > 0 && self.height > 0).then_some((
+                    self.x,
+                    self.y,
+                    self.width,
+                    self.height,
+                ))
             };
         }
         if self.maximized {
@@ -927,32 +952,60 @@ impl ManagedWindow {
     /// Dragged off its tile: the free size comes back under the pointer, keeping the grab at
     /// the same relative spot of the titlebar, like a maximized window
     pub fn untile_under(&mut self, pointer: (f64, f64), r: crate::monitors::Rect) {
-        let rel = if self.width > 0 { ((pointer.0 - self.x as f64) / self.width as f64).clamp(0.0, 1.0) } else { 0.5 };
+        let rel = if self.width > 0 {
+            ((pointer.0 - self.x as f64) / self.width as f64).clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
         self.untile_on(r);
         let width = self.tile_width_after_untile(r);
         self.x = (pointer.0 - rel * width as f64) as i32;
-        self.y = (pointer.1 as i32 - 10).max(r.y + if r.x == 0 && r.y == 0 { TOP_BAR_HEIGHT } else { 0 });
+        self.y = (pointer.1 as i32 - 10).max(
+            r.y + if r.x == 0 && r.y == 0 {
+                TOP_BAR_HEIGHT
+            } else {
+                0
+            },
+        );
     }
 
     /// The size just requested from `untile_on`: a client applies it only on its next commit
     fn tile_width_after_untile(&self, r: crate::monitors::Rect) -> i32 {
         match self.toplevel() {
-            Some(t) => t.with_pending_state(|s| s.size.map(|size| size.w)).unwrap_or_else(|| Self::fallback_size(r.w, r.h).0),
+            Some(t) => t
+                .with_pending_state(|s| s.size.map(|size| size.w))
+                .unwrap_or_else(|| Self::fallback_size(r.w, r.h).0),
             None => self.width,
         }
     }
 
-    pub fn toggle_maximize_on(&mut self,r:crate::monitors::Rect){self.maximize_on(!self.maximized,r);}
-    pub fn maximize_on(&mut self,on:bool,r:crate::monitors::Rect){
-        self.translate_monitor(-r.x,-r.y);self.set_maximized(on,r.w,r.h);self.translate_monitor(r.x,r.y);
-        if on && (r.x!=0||r.y!=0){self.x=r.x;self.y=r.y;self.resize_client(r.w,r.h-self.titlebar_h());}
+    pub fn toggle_maximize_on(&mut self, r: crate::monitors::Rect) {
+        self.maximize_on(!self.maximized, r);
     }
-    pub fn fullscreen_on(&mut self,on:bool,r:crate::monitors::Rect){
-        self.translate_monitor(-r.x,-r.y);self.set_fullscreen(on,r.w,r.h);self.translate_monitor(r.x,r.y);
-        if !on && self.maximized && (r.x!=0||r.y!=0){self.x=r.x;self.y=r.y;self.resize_client(r.w,r.h-self.titlebar_h());}
+    pub fn maximize_on(&mut self, on: bool, r: crate::monitors::Rect) {
+        self.translate_monitor(-r.x, -r.y);
+        self.set_maximized(on, r.w, r.h);
+        self.translate_monitor(r.x, r.y);
+        if on && (r.x != 0 || r.y != 0) {
+            self.x = r.x;
+            self.y = r.y;
+            self.resize_client(r.w, r.h - self.titlebar_h());
+        }
     }
-    pub fn unmaximize_on(&mut self,p:(f64,f64),r:crate::monitors::Rect){
-        self.translate_monitor(-r.x,-r.y);self.unmaximize_under((p.0-r.x as f64,p.1-r.y as f64),r.w,r.h);self.translate_monitor(r.x,r.y);
+    pub fn fullscreen_on(&mut self, on: bool, r: crate::monitors::Rect) {
+        self.translate_monitor(-r.x, -r.y);
+        self.set_fullscreen(on, r.w, r.h);
+        self.translate_monitor(r.x, r.y);
+        if !on && self.maximized && (r.x != 0 || r.y != 0) {
+            self.x = r.x;
+            self.y = r.y;
+            self.resize_client(r.w, r.h - self.titlebar_h());
+        }
+    }
+    pub fn unmaximize_on(&mut self, p: (f64, f64), r: crate::monitors::Rect) {
+        self.translate_monitor(-r.x, -r.y);
+        self.unmaximize_under((p.0 - r.x as f64, p.1 - r.y as f64), r.w, r.h);
+        self.translate_monitor(r.x, r.y);
     }
 
     pub fn set_maximized(&mut self, maximize: bool, screen_w: i32, screen_h: i32) {
@@ -983,18 +1036,27 @@ impl ManagedWindow {
     /// and Chromium restore their maximized state that way) has no size yet: remembering
     /// 0×0 shrank it to the minimum on the first drag, and the app then kept that size.
     fn remember_rect(&mut self) {
-        self.saved_rect = (self.mapped && self.width > 0 && self.height > 0).then_some((self.x, self.y, self.width, self.height));
+        self.saved_rect = (self.mapped && self.width > 0 && self.height > 0).then_some((
+            self.x,
+            self.y,
+            self.width,
+            self.height,
+        ));
     }
 
     /// Restored size when nothing was remembered: a comfortable part of the screen
     pub fn fallback_size(screen_w: i32, screen_h: i32) -> (i32, i32) {
         let usable = screen_h - TOP_BAR_HEIGHT - crate::theme::dock_reserved();
-        (((screen_w as f32 * 0.6) as i32).max(MIN_WINDOW_W), ((usable as f32 * 0.75) as i32).max(MIN_WINDOW_H))
+        (
+            ((screen_w as f32 * 0.6) as i32).max(MIN_WINDOW_W),
+            ((usable as f32 * 0.75) as i32).max(MIN_WINDOW_H),
+        )
     }
 
     /// Width the window will have once un-maximized
     pub fn restored_width(&self, screen_w: i32, screen_h: i32) -> i32 {
-        self.saved_rect.map_or_else(|| Self::fallback_size(screen_w, screen_h).0, |r| r.2)
+        self.saved_rect
+            .map_or_else(|| Self::fallback_size(screen_w, screen_h).0, |r| r.2)
     }
 
     /// Dragging a maximized window: restore it under the pointer, like macOS, keeping the
@@ -1003,7 +1065,11 @@ impl ManagedWindow {
         if !self.maximized {
             return;
         }
-        let rel = if self.width > 0 { ((pointer.0 - self.x as f64) / self.width as f64).clamp(0.0, 1.0) } else { 0.5 };
+        let rel = if self.width > 0 {
+            ((pointer.0 - self.x as f64) / self.width as f64).clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
         let width = self.restored_width(screen_w, screen_h);
         self.set_maximized(false, screen_w, screen_h);
         self.x = ((pointer.0 - rel * width as f64) as i32).clamp(0, (screen_w - 40).max(0));
@@ -1051,7 +1117,8 @@ impl ManagedWindow {
             // client's own idea may be a tiny size it saved earlier.
             let (w, h) = Self::fallback_size(screen_w, screen_h);
             self.x = (screen_w - w) / 2;
-            self.y = TOP_BAR_HEIGHT + ((screen_h - TOP_BAR_HEIGHT - crate::theme::dock_reserved() - h) / 2).max(0);
+            self.y = TOP_BAR_HEIGHT
+                + ((screen_h - TOP_BAR_HEIGHT - crate::theme::dock_reserved() - h) / 2).max(0);
             self.resize_client(w, h);
         } else if let Some(t) = self.toplevel() {
             // Let the client pick its preferred size again
@@ -1109,8 +1176,12 @@ impl ManagedWindow {
                 (c.min_size, c.max_size)
             });
             min = (min.0.max(cmin.w), min.1.max(cmin.h));
-            if cmax.w > 0 { max.0 = cmax.w.max(min.0); }
-            if cmax.h > 0 { max.1 = cmax.h.max(min.1); }
+            if cmax.w > 0 {
+                max.0 = cmax.w.max(min.0);
+            }
+            if cmax.h > 0 {
+                max.1 = cmax.h.max(min.1);
+            }
         }
         (min, max)
     }
@@ -1118,10 +1189,15 @@ impl ManagedWindow {
     pub fn set_resizing(&self, resizing: bool) {
         if let Some(t) = self.toplevel() {
             t.with_pending_state(|state| {
-                if resizing { state.states.set(xdg_toplevel::State::Resizing); }
-                else { state.states.unset(xdg_toplevel::State::Resizing); }
+                if resizing {
+                    state.states.set(xdg_toplevel::State::Resizing);
+                } else {
+                    state.states.unset(xdg_toplevel::State::Resizing);
+                }
             });
-            if t.is_initial_configure_sent() { t.send_pending_configure(); }
+            if t.is_initial_configure_sent() {
+                t.send_pending_configure();
+            }
         }
     }
 
@@ -1178,18 +1254,28 @@ impl ManagedWindow {
 
     /// xdg title/app_id requests take effect immediately, without a buffer commit.
     pub fn sync_app_metadata(&mut self) -> bool {
-        let Some(surface) = self.wl_surface() else { return false; };
+        let Some(surface) = self.wl_surface() else {
+            return false;
+        };
         let (title, app_id) = with_states(surface, |states| {
-            states.data_map.get::<XdgToplevelSurfaceData>().map(|d| {
-                let role = d.lock().unwrap(); (role.title.clone(), role.app_id.clone())
-            }).unwrap_or_default()
+            states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .map(|d| {
+                    let role = d.lock().unwrap();
+                    (role.title.clone(), role.app_id.clone())
+                })
+                .unwrap_or_default()
         });
         let mut changed = false;
         if let Some(title) = title.filter(|s| !s.is_empty() && *s != self.title) {
-            self.title = title; self.dirty = true; changed = true;
+            self.title = title;
+            self.dirty = true;
+            changed = true;
         }
         if let Some(app_id) = app_id.filter(|s| !s.is_empty() && *s != self.app_id) {
-            self.app_id = app_id; changed = true;
+            self.app_id = app_id;
+            changed = true;
         }
         changed
     }
@@ -1259,7 +1345,13 @@ impl ManagedWindow {
             self.width = geo.size.w;
             self.height = geo.size.h;
             self.dirty = true;
-            tracing::debug!(id = self.id, w = self.width, h = self.height, fullscreen = self.fullscreen, "client size");
+            tracing::debug!(
+                id = self.id,
+                w = self.width,
+                h = self.height,
+                fullscreen = self.fullscreen,
+                "client size"
+            );
             if let Some(anchor) = self.resize_anchor {
                 if anchor.edges.left {
                     self.x = anchor.right - self.width;
@@ -1363,9 +1455,11 @@ impl ManagedWindow {
             } else {
                 buf.fill(0);
             }
-            if let Some(mut pm) =
-                PixmapMut::from_bytes(&mut buf[..draw_h as usize * row_bytes], bw as u32, draw_h as u32)
-            {
+            if let Some(mut pm) = PixmapMut::from_bytes(
+                &mut buf[..draw_h as usize * row_bytes],
+                bw as u32,
+                draw_h as u32,
+            ) {
                 // A Wayland titlebar is just the top of a rounded rect: extend it past the strip
                 let body_h = if builtin_kind.is_some() && !titlebar_only {
                     win_h
@@ -1571,13 +1665,37 @@ impl ManagedWindow {
                 let (kx, ky) = (cx + 20.0, by + 5.0);
                 if ctx.show_about {
                     fill_rounded_rect(pm, kx, ky, 16.0, 16.0, 4.0, p.accent);
-                    stroke_line(pm, kx + 4.0, ky + 8.5, kx + 7.0, ky + 11.5, 1.8, p.on_accent);
-                    stroke_line(pm, kx + 7.0, ky + 11.5, kx + 12.5, ky + 4.5, 1.8, p.on_accent);
+                    stroke_line(
+                        pm,
+                        kx + 4.0,
+                        ky + 8.5,
+                        kx + 7.0,
+                        ky + 11.5,
+                        1.8,
+                        p.on_accent,
+                    );
+                    stroke_line(
+                        pm,
+                        kx + 7.0,
+                        ky + 11.5,
+                        kx + 12.5,
+                        ky + 4.5,
+                        1.8,
+                        p.on_accent,
+                    );
                 } else {
                     fill_rounded_rect(pm, kx, ky, 16.0, 16.0, 4.0, p.window_bg);
                     stroke_rounded_rect(pm, kx, ky, 16.0, 16.0, 4.0, 1.0, p.glass_outline);
                 }
-                fonts.draw_text(pm, "Показывать при входе", kx + 24.0, ky + 1.0, 13.0, p.text, false);
+                fonts.draw_text(
+                    pm,
+                    "Показывать при входе",
+                    kx + 24.0,
+                    ky + 1.0,
+                    13.0,
+                    p.text,
+                    false,
+                );
                 fill_rounded_rect(pm, bx, by, bw, bh, bh * 0.5, p.control_fill);
                 stroke_rounded_rect(pm, bx, by, bw, bh, bh * 0.5, 0.5, p.glass_outline);
                 fonts.draw_text_centered(
@@ -1713,12 +1831,23 @@ mod maximize_tests {
     use crate::apps::BuiltinWindowKind;
 
     #[test]
-    fn maximize_on_negative_monitor_preserves_global_restore_rectangle(){
-        let r=crate::monitors::Rect{x:-1280,y:-100,w:1280,h:720};
-        let mut w=ManagedWindow::new_builtin(1,BuiltinWindowKind::SystemSettings,-1100,40);w.resize_client(700,440);
-        let before=(w.x,w.y,w.width,w.height);w.maximize_on(true,r);
-        assert_eq!((w.x,w.y,w.width,w.total_height()),(-1280,-100,1280,720));
-        w.maximize_on(false,r);assert_eq!((w.x,w.y,w.width,w.height),before);
+    fn maximize_on_negative_monitor_preserves_global_restore_rectangle() {
+        let r = crate::monitors::Rect {
+            x: -1280,
+            y: -100,
+            w: 1280,
+            h: 720,
+        };
+        let mut w = ManagedWindow::new_builtin(1, BuiltinWindowKind::SystemSettings, -1100, 40);
+        w.resize_client(700, 440);
+        let before = (w.x, w.y, w.width, w.height);
+        w.maximize_on(true, r);
+        assert_eq!(
+            (w.x, w.y, w.width, w.total_height()),
+            (-1280, -100, 1280, 720)
+        );
+        w.maximize_on(false, r);
+        assert_eq!((w.x, w.y, w.width, w.height), before);
     }
     #[test]
     fn unmaximize_restores_the_real_size_or_a_sane_one_never_the_minimum() {
@@ -1737,7 +1866,10 @@ mod maximize_tests {
         early.set_maximized(false, sw, sh);
         let (fw, fh) = ManagedWindow::fallback_size(sw, sh);
         assert_eq!((early.width, early.height), (fw, fh));
-        assert!(fw > MIN_WINDOW_W * 2 && fh > MIN_WINDOW_H, "a usable window, not the minimum");
+        assert!(
+            fw > MIN_WINDOW_W * 2 && fh > MIN_WINDOW_H,
+            "a usable window, not the minimum"
+        );
         // Dragging a maximized window keeps the grab at the same relative spot
         let mut drag = ManagedWindow::new_builtin(3, BuiltinWindowKind::SystemSettings, 0, 0);
         drag.resize_client(600, 400);
@@ -1748,7 +1880,12 @@ mod maximize_tests {
     }
     #[test]
     fn a_maximized_window_keeps_filling_the_area_when_its_titlebar_comes_or_goes() {
-        let r = crate::monitors::Rect { x: 0, y: 0, w: 1440, h: 900 };
+        let r = crate::monitors::Rect {
+            x: 0,
+            y: 0,
+            w: 1440,
+            h: 900,
+        };
         let area = crate::tiling::work_area(r);
         let mut w = ManagedWindow::new_builtin(1, BuiltinWindowKind::SystemSettings, 100, 120);
         w.maximize_on(true, r);
@@ -1756,10 +1893,16 @@ mod maximize_tests {
         // The program says it draws its own frame only after asking to be maximized (Chromium)
         w.ssd = false;
         w.fit_maximized(r);
-        assert_eq!((w.x, w.y, w.width, w.total_height()), (area.x, area.y, area.w, area.h));
+        assert_eq!(
+            (w.x, w.y, w.width, w.total_height()),
+            (area.x, area.y, area.w, area.h)
+        );
         w.ssd = true;
         w.fit_maximized(r);
-        assert_eq!((w.x, w.y, w.width, w.total_height()), (area.x, area.y, area.w, area.h));
+        assert_eq!(
+            (w.x, w.y, w.width, w.total_height()),
+            (area.x, area.y, area.w, area.h)
+        );
     }
 }
 
@@ -1793,7 +1936,8 @@ mod settings_tests {
             let context = crate::system_settings::Context {
                 system: Default::default(),
                 pointer: Default::default(),
-                power:Default::default(),power_ready:false,
+                power: Default::default(),
+                power_ready: false,
                 pointer_managed: true,
                 keyboard: &keyboard,
                 active: 0,
@@ -1806,6 +1950,7 @@ mod settings_tests {
                 xwayland_hidpi: true,
                 display_name: "Window",
                 monitors: Vec::new(),
+                virtual_displays: false,
                 modes: &[mode],
                 current: mode,
                 direct: false,
@@ -1892,14 +2037,15 @@ mod settings_tests {
                     },
                     || {
                         let mut system = crate::system_preferences::State::default();
-                        system.hardware = std::sync::Arc::new(
-                            crate::system_preferences::HardwareInfo {
+                        system.hardware =
+                            std::sync::Arc::new(crate::system_preferences::HardwareInfo {
                                 cpu: "Intel Core i5-8600K · 3,60 ГГц (6 ядер)".into(),
                                 memory: "15,5 ГБ (доступно 4,5 ГБ)".into(),
                                 gpu: "AMD Radeon RX 570 Pulse · 8 ГБ".into(),
-                                disks: "228 ГБ (свободно 4,7 ГБ) · Samsung SSD 970 EVO 250GB (+ ещё 3)".into(),
-                            },
-                        );
+                                disks:
+                                    "228 ГБ (свободно 4,7 ГБ) · Samsung SSD 970 EVO 250GB (+ ещё 3)"
+                                        .into(),
+                            });
                         let context = crate::system_settings::Context {
                             system,
                             pointer: Default::default(),
@@ -1917,6 +2063,7 @@ mod settings_tests {
                             xwayland_hidpi: true,
                             display_name: "DP-1",
                             monitors: Vec::new(),
+                            virtual_displays: false,
                             modes: &[mode],
                             current: mode,
                             direct: false,
@@ -1959,12 +2106,8 @@ mod settings_tests {
                             scale_factor: 2.0,
                             show_about: true,
                         };
-                        let mut about = ManagedWindow::new_builtin(
-                            3,
-                            BuiltinWindowKind::AboutFeather,
-                            0,
-                            0,
-                        );
+                        let mut about =
+                            ManagedWindow::new_builtin(3, BuiltinWindowKind::AboutFeather, 0, 0);
                         about.activated = true;
                         about.ensure_rendered(&mut fonts, true, &ctx);
                         let data = bytes(&mut about.decoration_buffer);
@@ -2012,7 +2155,11 @@ mod resize_band_tests {
         assert_eq!(at(95.0, 112.0), Some((true, false, true, false)));
         assert_eq!(at(115.0, 96.0), Some((true, false, true, false)));
         assert_eq!(at(106.0, 106.0), Some((true, false, true, false)));
-        assert_eq!(at(116.0, 114.0), None, "close button stays clear of the corner grab");
+        assert_eq!(
+            at(116.0, 114.0),
+            None,
+            "close button stays clear of the corner grab"
+        );
         assert_eq!(at(480.0, 405.0), Some((false, true, false, true)));
         assert_eq!(at(503.0, 380.0), Some((false, true, false, true)));
         assert_eq!(at(494.0, 394.0), Some((false, true, false, true)));
@@ -2021,9 +2168,20 @@ mod resize_band_tests {
 
     #[test]
     fn masked_edges_ignore_outer_sides() {
-        let right_only = Edges { left: false, right: true, top: false, bottom: false };
-        assert_eq!(resize_edges_in_band_masked(95.0, 250.0, FRAME, right_only), None);
-        assert_eq!(resize_edges_in_band_masked(490.0, 102.0, FRAME, right_only), None);
+        let right_only = Edges {
+            left: false,
+            right: true,
+            top: false,
+            bottom: false,
+        };
+        assert_eq!(
+            resize_edges_in_band_masked(95.0, 250.0, FRAME, right_only),
+            None
+        );
+        assert_eq!(
+            resize_edges_in_band_masked(490.0, 102.0, FRAME, right_only),
+            None
+        );
         assert_eq!(
             resize_edges_in_band_masked(498.0, 110.0, FRAME, right_only),
             Some(right_only)

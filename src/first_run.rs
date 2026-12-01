@@ -165,11 +165,7 @@ impl Wizard {
             stroke_rounded_rect(pm, bx, by, bw, bh, bh * 0.5, 1.0, p.glass_outline);
             fonts.draw_text_centered(pm, "Назад", bx + bw * 0.5, by + 7.0, 13.0, p.text, false);
         } else {
-            let step_lbl = format!(
-                "{} 1 / {}",
-                feather_ui::i18n::tr("Шаг"),
-                STEP_COUNT
-            );
+            let step_lbl = format!("{} 1 / {}", feather_ui::i18n::tr("Шаг"), STEP_COUNT);
             fonts.draw_text(
                 pm,
                 &step_lbl,
@@ -348,7 +344,15 @@ impl Wizard {
         // 24-hour time toggle row
         let t_y = pill_y + 2.0 * (r_h + 6.0) + 6.0;
         let sample = feather_ui::i18n::format_topbar_clock(6, 25, 9, 14, 30);
-        fonts.draw_text(pm, &sample, x + 4.0, t_y + 4.0, 12.0, p.text_secondary, false);
+        fonts.draw_text(
+            pm,
+            &sample,
+            x + 4.0,
+            t_y + 4.0,
+            12.0,
+            p.text_secondary,
+            false,
+        );
 
         let (tw, th) = (168.0, 24.0);
         let tx = x + w - tw;
@@ -387,12 +391,9 @@ impl Wizard {
         let gap = 16.0;
         let card_w = (w - gap) * 0.5;
         let card_h = 128.0;
-        for (i, (mode, label)) in [
-            (Appearance::Light, "Светлое"),
-            (Appearance::Dark, "Тёмное"),
-        ]
-        .iter()
-        .enumerate()
+        for (i, (mode, label)) in [(Appearance::Light, "Светлое"), (Appearance::Dark, "Тёмное")]
+            .iter()
+            .enumerate()
         {
             let cx = x + i as f32 * (card_w + gap);
             let cy = y + 4.0;
@@ -714,7 +715,16 @@ impl Wizard {
         let (btn_w, btn_h) = (118.0, 22.0);
         let (btn_x, btn_y) = (x + w - btn_w - 14.0, sy + 9.0);
         fill_rounded_rect(pm, btn_x, btn_y, btn_w, btn_h, btn_h * 0.5, p.control_fill);
-        stroke_rounded_rect(pm, btn_x, btn_y, btn_w, btn_h, btn_h * 0.5, 0.6, p.glass_outline);
+        stroke_rounded_rect(
+            pm,
+            btn_x,
+            btn_y,
+            btn_w,
+            btn_h,
+            btn_h * 0.5,
+            0.6,
+            p.glass_outline,
+        );
         fonts.draw_text_centered(
             pm,
             "Все клавиши…",
@@ -726,9 +736,18 @@ impl Wizard {
         );
 
         let shortcuts = [
-            ("Super + Space", "Spotlight — мгновенный поиск программ и файлов"),
-            ("Super + Shift + /", "Памятка по всем клавишам и жестам системы"),
-            ("Ctrl + Alt + M", "Режим стола: Свободные окна, Авто-плитка, Лента"),
+            (
+                "Super + Space",
+                "Spotlight — мгновенный поиск программ и файлов",
+            ),
+            (
+                "Super + Shift + /",
+                "Памятка по всем клавишам и жестам системы",
+            ),
+            (
+                "Ctrl + Alt + M",
+                "Режим стола: Свободные окна, Авто-плитка, Лента",
+            ),
             ("Super + L", "Мгновенная блокировка экрана"),
         ];
         for (i, (chord, desc)) in shortcuts.iter().enumerate() {
@@ -937,6 +956,7 @@ mod tests {
             xwayland_hidpi: true,
             display_name: "Feather-Display-1",
             monitors: Vec::new(),
+            virtual_displays: false,
             modes: &[mode],
             current: mode,
             direct: false,
@@ -983,10 +1003,7 @@ mod tests {
             wiz.hit(450.0, 200.0, 640.0, 496.0, &ctx),
             Some(Action::Appearance(Appearance::Dark))
         );
-        assert_eq!(
-            wiz.hit(60.0, 464.0, 640.0, 496.0, &ctx),
-            Some(Action::Back)
-        );
+        assert_eq!(wiz.hit(60.0, 464.0, 640.0, 496.0, &ctx), Some(Action::Back));
 
         wiz.step = 2;
         assert_eq!(

@@ -4,7 +4,11 @@
 //! native scanout swapchain so each driver uses its own formats/modifiers and never submits
 //! foreign VRAM buffers into another GPU's command stream. Frames cross from primary to
 //! secondary via verified GPU DMA-BUF sampling (with native fence sync) or damage-rect CPU copy.
-use crate::{render::OutputElement, FeatherCompositor};
+use crate::{
+    monitors::{Connector, Preferences, Rotation},
+    render::OutputElement,
+    FeatherCompositor,
+};
 use smithay::{
     backend::{
         allocator::{
@@ -47,8 +51,12 @@ use smithay::{
 use std::path::PathBuf;
 /// A queued frame carries the wp_presentation feedback of what it shows
 pub type FrameData = Option<smithay::desktop::utils::OutputPresentationFeedback>;
-pub type GbmDrmOutput =
-    DrmOutput<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, FrameData, DrmDeviceFd>;
+pub type GbmDrmOutput = DrmOutput<
+    GbmAllocator<DrmDeviceFd>,
+    GbmFramebufferExporter<DrmDeviceFd>,
+    FrameData,
+    DrmDeviceFd,
+>;
 pub type GbmDrmOutputManager = DrmOutputManager<
     GbmAllocator<DrmDeviceFd>,
     GbmFramebufferExporter<DrmDeviceFd>,
@@ -58,7 +66,10 @@ pub type GbmDrmOutputManager = DrmOutputManager<
 const COLOR_FORMATS: [Fourcc; 2] = [Fourcc::Argb8888, Fourcc::Xrgb8888];
 const MAX_HEADS: usize = 8;
 const MAX_CPU_COPY_RECTS: usize = 4;
-const OPEN_FLAGS: OFlags = OFlags::RDWR.union(OFlags::CLOEXEC).union(OFlags::NOCTTY).union(OFlags::NONBLOCK);
+const OPEN_FLAGS: OFlags = OFlags::RDWR
+    .union(OFlags::CLOEXEC)
+    .union(OFlags::NOCTTY)
+    .union(OFlags::NONBLOCK);
 
 /// User override for transferring frames from primary GPU to secondary GPUs (`FEATHER_MULTIGPU_COPY`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,7 +140,9 @@ impl SecondaryBridge {
         let bo = alloc
             .create_buffer(size.0 as u32, size.1 as u32, fourcc, modifiers)
             .map_err(|e| format!("allocate shared dmabuf {}x{}: {e}", size.0, size.1))?;
-        let mut dmabuf = bo.export().map_err(|e| format!("export shared dmabuf: {e}"))?;
+        let mut dmabuf = bo
+            .export()
+            .map_err(|e| format!("export shared dmabuf: {e}"))?;
         if dmabuf.format().modifier == Modifier::Invalid {
             return Err("shared dmabuf fell back to implicit modifier".into());
         }
@@ -171,7 +184,10 @@ impl SecondaryBridge {
             .map_err(|e| format!("secondary texture {}x{}: {e}", size.0, size.1))?;
         Ok(Self {
             size,
-            backing: BridgeBacking::Cpu { offscreen, sec_texture },
+            backing: BridgeBacking::Cpu {
+                offscreen,
+                sec_texture,
+            },
             damage_tracker: OutputDamageTracker::new(size, 1.0, Transform::Normal),
             damage_bag: DamageBag::new(4),
             element_id: Id::new(),
@@ -202,6 +218,7 @@ pub struct Gpu {
     /// This card's own GLES renderer (`None` only for display-only cards without EGL/3D)
     pub renderer: Option<GlesRenderer>,
     pub driver: String,
+    connector_suffix: String,
     pub copy_strategy: CopyStrategy,
     pub device: u64,
     pub path: PathBuf,
@@ -217,9 +234,11 @@ pub struct Head {
     pub name: String,
     pub size: (i32, i32),
     pub refresh: i32,
+    pub rotation: Rotation,
     pub physical_mm: (i32, i32),
     pub modes: Vec<smithay::reexports::drm::control::Mode>,
     pub pending: bool,
+    presented: bool,
     pub protected: bool,
     pub queued_protected: bool,
     pub vrr_supported: bool,
@@ -234,6 +253,20 @@ pub struct Head {
     pub bridge: Option<SecondaryBridge>,
 }
 impl Head {
+    fn update_transform(&mut self, rotation: Rotation) {
+        self.rotation = rotation;
+        self.output.with_compositor(|c| {
+            c.set_output_mode_source(OutputModeSource::Static {
+                size: self.size.into(),
+                scale: 1.0.into(),
+                transform: rotation.transform(),
+            });
+        });
+        self.bridge = None;
+        self.render_at = None;
+        self.dirty = true;
+    }
+
     pub fn set_vrr(&mut self, want: bool) {
         if !self.vrr_supported || self.vrr_enabled == want {
             return;
@@ -250,7 +283,16 @@ impl Head {
         }
     }
 }
+pub struct ConnectedOutput {
+    pub spec: Connector,
+    device: u64,
+    handle: connector::Handle,
+    candidates: Vec<crtc::Handle>,
+    modes: Vec<smithay::reexports::drm::control::Mode>,
+}
+
 pub struct DrmBackend {
+    pub connectors: Vec<ConnectedOutput>,
     // Drop heads (DrmOutput + SecondaryBridge textures/dmabufs) before extra/manager/renderer/gbm.
     pub heads: Vec<Head>,
     pub session: LibSeatSession,
@@ -267,6 +309,7 @@ pub struct DrmBackend {
     pub render_node: Option<DrmNode>,
     pub active: bool,
     pub hotplug_pending: bool,
+    fallback_pending: bool,
     pub fd: DrmDeviceFd,
     // Primary metadata, retained for the existing mode and scale controls.
     pub size: (i32, i32),
@@ -278,13 +321,15 @@ pub struct DrmBackend {
 fn pick_gpu(seat: &str) -> Result<PathBuf, Box<dyn std::error::Error>> {
     if let Some(path) = std::env::var_os("FEATHER_DRM_DEVICE") {
         let path = PathBuf::from(path);
-        let card = path.canonicalize()
+        let card = path
+            .canonicalize()
             .map_err(|e| format!("FEATHER_DRM_DEVICE={}: {e}", path.display()))?;
         if !all_gpus(seat)?.contains(&card) {
             return Err(format!(
                 "FEATHER_DRM_DEVICE={}: expected a DRM card on seat {seat}",
                 path.display()
-            ).into());
+            )
+            .into());
         }
         return Ok(card);
     }
@@ -334,7 +379,10 @@ fn select_dma_candidates(
     // Never import an NVIDIA-allocated VRAM dmabuf into a non-NVIDIA GPU in Auto mode:
     // on hybrid laptops (e.g. nvidia-drm -> amdgpu) amdgpu_cs_ioctl can reject the foreign
     // VRAM BO with -ENOMEM (-12) and Mesa aborts the compositor inside dri_create_fence_fd.
-    if mode == MultiGpuCopyMode::Auto && primary_driver == "nvidia-drm" && sec_driver != "nvidia-drm" {
+    if mode == MultiGpuCopyMode::Auto
+        && primary_driver == "nvidia-drm"
+        && sec_driver != "nvidia-drm"
+    {
         return Err("nvidia-drm primary -> non-NVIDIA secondary uses CPU copy");
     }
     let same_vendor = primary_driver == sec_driver && primary_driver != "unknown";
@@ -342,7 +390,9 @@ fn select_dma_candidates(
     for fourcc in COLOR_FORMATS {
         let mut mods: Vec<Modifier> = primary_render
             .iter()
-            .filter(|f| f.code == fourcc && f.modifier != Modifier::Invalid && sec_import.contains(f))
+            .filter(|f| {
+                f.code == fourcc && f.modifier != Modifier::Invalid && sec_import.contains(f)
+            })
             .map(|f| f.modifier)
             .collect();
         if mods.is_empty() {
@@ -371,7 +421,12 @@ fn select_dma_candidates(
     Ok(out)
 }
 
-fn probe_pixels_match(pixels: &[u8], width: usize, height: usize, check_alpha: bool) -> Result<(), String> {
+fn probe_pixels_match(
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    check_alpha: bool,
+) -> Result<(), String> {
     let check = |x: usize, y: usize, exp: [u8; 4], label: &str| -> Result<(), String> {
         let i = (y * width + x) * 4;
         if i + 4 > pixels.len() {
@@ -386,7 +441,9 @@ fn probe_pixels_match(pixels: &[u8], width: usize, height: usize, check_alpha: b
         if ok {
             Ok(())
         } else {
-            Err(format!("{label} pixel mismatch: got {got:?}, expected ~{exp:?}"))
+            Err(format!(
+                "{label} pixel mismatch: got {got:?}, expected ~{exp:?}"
+            ))
         }
     };
     let cx = width / 2;
@@ -412,13 +469,18 @@ fn probe_dma_copy(
     let phys_size = Size::<i32, Physical>::from((PROBE_SIZE, PROBE_SIZE));
     let full = Rectangle::from_size(phys_size);
     let top_half = Rectangle::new((0, 0).into(), (PROBE_SIZE, PROBE_SIZE / 2).into());
-    let bot_half = Rectangle::new((0, PROBE_SIZE / 2).into(), (PROBE_SIZE, PROBE_SIZE / 2).into());
+    let bot_half = Rectangle::new(
+        (0, PROBE_SIZE / 2).into(),
+        (PROBE_SIZE, PROBE_SIZE / 2).into(),
+    );
 
     let mut alloc = GbmAllocator::new(primary_gbm.clone(), GbmBufferFlags::RENDERING);
     let bo = alloc
         .create_buffer(PROBE_SIZE as u32, PROBE_SIZE as u32, fourcc, modifiers)
         .map_err(|e| format!("allocate probe bo: {e}"))?;
-    let mut dmabuf = bo.export().map_err(|e| format!("export probe dmabuf: {e}"))?;
+    let mut dmabuf = bo
+        .export()
+        .map_err(|e| format!("export probe dmabuf: {e}"))?;
     if dmabuf.format().modifier == Modifier::Invalid {
         return Err("probe dmabuf fell back to implicit modifier".into());
     }
@@ -471,7 +533,9 @@ fn probe_dma_copy(
                 &[],
             )
             .map_err(|e| format!("secondary draw: {e}"))?;
-        let dst_sync = frame.finish().map_err(|e| format!("secondary finish: {e}"))?;
+        let dst_sync = frame
+            .finish()
+            .map_err(|e| format!("secondary finish: {e}"))?;
         let _ = dst_sync.wait();
     }
     let mapping = sec_renderer
@@ -507,15 +571,30 @@ fn choose_copy_strategy(
     primary_gbm: &GbmDevice<DrmDeviceFd>,
     sec_renderer: &mut GlesRenderer,
 ) -> (CopyStrategy, String) {
-    let primary_render = primary_renderer.egl_context().dmabuf_render_formats().clone();
+    let primary_render = primary_renderer
+        .egl_context()
+        .dmabuf_render_formats()
+        .clone();
     let sec_import = sec_renderer.dmabuf_formats();
-    let candidates = match select_dma_candidates(primary_driver, sec_driver, mode, &primary_render, &sec_import) {
+    let candidates = match select_dma_candidates(
+        primary_driver,
+        sec_driver,
+        mode,
+        &primary_render,
+        &sec_import,
+    ) {
         Ok(c) => c,
         Err(reason) => return (CopyStrategy::CpuCopy, reason.to_string()),
     };
     let mut last_err = String::new();
     for (fourcc, modifiers) in candidates {
-        match probe_dma_copy(primary_renderer, primary_gbm, sec_renderer, fourcc, &modifiers) {
+        match probe_dma_copy(
+            primary_renderer,
+            primary_gbm,
+            sec_renderer,
+            fourcc,
+            &modifiers,
+        ) {
             Ok(()) => {
                 let desc = format!("GPU DMA-BUF ({fourcc:?}, {modifiers:?})");
                 return (CopyStrategy::DmaCopy { fourcc, modifiers }, desc);
@@ -528,7 +607,10 @@ fn choose_copy_strategy(
             }
         }
     }
-    (CopyStrategy::CpuCopy, format!("DMA-BUF проба не прошла: {last_err}"))
+    (
+        CopyStrategy::CpuCopy,
+        format!("DMA-BUF проба не прошла: {last_err}"),
+    )
 }
 
 fn clamp_damage_rects(
@@ -539,8 +621,11 @@ fn clamp_damage_rects(
     phys_damage
         .iter()
         .filter_map(|r| {
-            Rectangle::<i32, BufferCoord>::new((r.loc.x, r.loc.y).into(), (r.size.w, r.size.h).into())
-                .intersection(limit)
+            Rectangle::<i32, BufferCoord>::new(
+                (r.loc.x, r.loc.y).into(),
+                (r.size.w, r.size.h).into(),
+            )
+            .intersection(limit)
         })
         .filter(|r| r.size.w > 0 && r.size.h > 0)
         .collect()
@@ -588,7 +673,7 @@ pub fn render_secondary_head(
     let Some(sec_renderer) = sec.renderer.as_mut() else {
         return Err("secondary GPU has no EGL renderer".into());
     };
-    let size = head.size;
+    let size = head.rotation.size(head.size);
     let want_dma = matches!(sec.copy_strategy, CopyStrategy::DmaCopy { .. });
     let need_new = head
         .bridge
@@ -598,7 +683,14 @@ pub fn render_secondary_head(
         head.bridge = None;
         let bridge = match &sec.copy_strategy {
             CopyStrategy::DmaCopy { fourcc, modifiers } => {
-                match SecondaryBridge::new_dma(size, primary_gbm, primary_renderer, sec_renderer, *fourcc, modifiers) {
+                match SecondaryBridge::new_dma(
+                    size,
+                    primary_gbm,
+                    primary_renderer,
+                    sec_renderer,
+                    *fourcc,
+                    modifiers,
+                ) {
                     Ok(b) => b,
                     Err(e) => {
                         tracing::warn!(
@@ -611,12 +703,15 @@ pub fn render_secondary_head(
                     }
                 }
             }
-            CopyStrategy::CpuCopy => SecondaryBridge::new_cpu(size, primary_renderer, sec_renderer)?,
+            CopyStrategy::CpuCopy => {
+                SecondaryBridge::new_cpu(size, primary_renderer, sec_renderer)?
+            }
         };
         head.bridge = Some(bridge);
     }
 
-    let first_attempt = render_secondary_with_bridge(head, primary_renderer, sec_renderer, elements, clear_color);
+    let first_attempt =
+        render_secondary_with_bridge(head, primary_renderer, sec_renderer, elements, clear_color);
     match first_attempt {
         Ok(res) => Ok(res),
         Err(e) if head.bridge.as_ref().is_some_and(SecondaryBridge::is_dma) => {
@@ -629,8 +724,18 @@ pub fn render_secondary_head(
             head.bridge = None;
             let _ = sec_renderer.cleanup_texture_cache();
             let _ = primary_renderer.cleanup_texture_cache();
-            head.bridge = Some(SecondaryBridge::new_cpu(size, primary_renderer, sec_renderer)?);
-            render_secondary_with_bridge(head, primary_renderer, sec_renderer, elements, clear_color)
+            head.bridge = Some(SecondaryBridge::new_cpu(
+                size,
+                primary_renderer,
+                sec_renderer,
+            )?);
+            render_secondary_with_bridge(
+                head,
+                primary_renderer,
+                sec_renderer,
+                elements,
+                clear_color,
+            )
         }
         Err(e) => Err(e),
     }
@@ -641,7 +746,10 @@ fn upload_cpu_patches(
     sec_renderer: &mut GlesRenderer,
     sec_texture: &mut GlesTexture,
     phys_size: Size<i32, Physical>,
-    mappings: Vec<(smithay::backend::renderer::gles::GlesMapping, Rectangle<i32, BufferCoord>)>,
+    mappings: Vec<(
+        smithay::backend::renderer::gles::GlesMapping,
+        Rectangle<i32, BufferCoord>,
+    )>,
 ) -> Result<(), String> {
     let mut patches = Vec::with_capacity(mappings.len());
     for (mapping, rect) in &mappings {
@@ -672,10 +780,22 @@ fn upload_cpu_patches(
             );
             let rel = [Rectangle::from_size(dst.size)];
             frame
-                .render_texture_from_to(patch, src, dst, &rel, &rel, Transform::Normal, 1.0, None, &[])
+                .render_texture_from_to(
+                    patch,
+                    src,
+                    dst,
+                    &rel,
+                    &rel,
+                    Transform::Normal,
+                    1.0,
+                    None,
+                    &[],
+                )
                 .map_err(|e| format!("secondary blit patch: {e}"))?;
         }
-        let _ = frame.finish().map_err(|e| format!("secondary finish staging: {e}"))?;
+        let _ = frame
+            .finish()
+            .map_err(|e| format!("secondary finish staging: {e}"))?;
     }
     drop(patches);
     let _ = sec_renderer.cleanup_texture_cache();
@@ -689,7 +809,10 @@ fn render_secondary_with_bridge(
     elements: &[OutputElement],
     clear_color: Color32F,
 ) -> Result<SecondaryRenderResult, String> {
-    let bridge = head.bridge.as_mut().ok_or_else(|| "bridge missing".to_string())?;
+    let bridge = head
+        .bridge
+        .as_mut()
+        .ok_or_else(|| "bridge missing".to_string())?;
     let size = bridge.size;
     let buf_size = Size::<i32, BufferCoord>::from(size);
     let phys_size = Size::<i32, Physical>::from(size);
@@ -768,7 +891,13 @@ fn render_secondary_with_bridge(
                 }
                 (res.states, rects, mappings)
             };
-            upload_cpu_patches(primary_renderer, sec_renderer, sec_texture, phys_size, mappings)?;
+            upload_cpu_patches(
+                primary_renderer,
+                sec_renderer,
+                sec_texture,
+                phys_size,
+                mappings,
+            )?;
             (primary_states, sec_texture.clone(), copy_rects)
         }
     };
@@ -793,7 +922,12 @@ fn render_secondary_with_bridge(
     let sec_elements = [elem];
     let r = head
         .output
-        .render_frame(sec_renderer, &sec_elements, clear_color, FrameFlags::empty())
+        .render_frame(
+            sec_renderer,
+            &sec_elements,
+            clear_color,
+            FrameFlags::empty(),
+        )
         .map_err(|e| format!("secondary output render_frame: {e:?}"))?;
     if r.is_empty {
         return Ok(SecondaryRenderResult::Empty);
@@ -808,7 +942,9 @@ fn render_secondary_with_bridge(
             *last_read_sync = Some(e.sync.clone());
         }
     }
-    Ok(SecondaryRenderResult::Rendered { states: primary_states })
+    Ok(SecondaryRenderResult::Rendered {
+        states: primary_states,
+    })
 }
 
 impl DrmBackend {
@@ -852,15 +988,8 @@ impl DrmBackend {
         self.refresh = info.refresh;
         head.size = size;
         head.refresh = info.refresh;
-        head.output.with_compositor(|c| {
-            c.set_output_mode_source(OutputModeSource::Static {
-                size: size.into(),
-                scale: 1.0.into(),
-                transform: Transform::Normal,
-            })
-        });
+        head.update_transform(head.rotation);
         head.output.reset_buffers();
-        head.bridge = None;
         head.pending = false;
         head.protected = false;
         Ok(())
@@ -895,35 +1024,208 @@ impl DrmBackend {
             })
             .collect()
     }
-    /// Every card is scanned again; a card that fails keeps the others working
-    pub fn rescan(
+    pub fn rotate_connector(&mut self, name: &str, rotation: Rotation) {
+        if let Some(head) = self.heads.iter_mut().find(|h| h.name == name) {
+            head.update_transform(rotation);
+        }
+    }
+
+    pub fn disable_connector(&mut self, name: &str) -> Result<(), String> {
+        let Some(index) = self.heads.iter().position(|h| h.name == name) else {
+            return Ok(());
+        };
+        if !crate::monitors::can_set_enabled(true, self.heads.len(), false) {
+            return Err("Последний активный дисплей должен оставаться включённым".into());
+        }
+        self.heads[index]
+            .output
+            .with_compositor(|c| c.clear())
+            .map_err(|e| format!("Не удалось выключить {name}: {e}"))?;
+        self.heads.remove(index);
+        Ok(())
+    }
+
+    pub fn enable_connector(
         &mut self,
+        name: &str,
+        rotation: Rotation,
         saved: Option<&crate::settings::Display>,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let primary = scan(&mut self.manager, &mut self.renderer, &mut self.heads, self.device, &self.fd, saved);
-        for g in &mut self.extra {
-            let fd = g.manager.device().device_fd().clone();
-            let renderer = g.renderer.as_mut().unwrap_or(&mut self.renderer);
-            if let Err(e) = scan(&mut g.manager, renderer, &mut self.heads, g.device, &fd, saved) {
-                tracing::warn!("DRM {}: {e}", g.path.display());
+    ) -> Result<(), String> {
+        if self.heads.iter().any(|h| h.name == name) {
+            return Ok(());
+        }
+        if self.heads.len() >= MAX_HEADS {
+            return Err(format!("Достигнут предел активных дисплеев ({MAX_HEADS})"));
+        }
+        let connector = self
+            .connectors
+            .iter()
+            .find(|c| c.spec.name == name)
+            .ok_or_else(|| "Дисплей больше не подключён".to_string())?;
+        let (manager, renderer) = if connector.device == self.device {
+            (&mut self.manager, &mut self.renderer)
+        } else {
+            let g = self
+                .extra
+                .iter_mut()
+                .find(|g| g.device == connector.device)
+                .ok_or_else(|| "Видеокарта больше не подключена".to_string())?;
+            (
+                &mut g.manager,
+                g.renderer.as_mut().unwrap_or(&mut self.renderer),
+            )
+        };
+        let mut candidates = connector.candidates.iter().copied().filter(|crtc| {
+            !self
+                .heads
+                .iter()
+                .any(|h| h.device == connector.device && h.crtc == *crtc)
+        });
+        let Some(crtc) = candidates.next() else {
+            return Err(format!("Для {name} нет свободного CRTC"));
+        };
+        let mut result = create_head(manager, renderer, connector, crtc, rotation, saved);
+        for crtc in candidates {
+            if result.is_ok() {
+                break;
+            }
+            result = create_head(manager, renderer, connector, crtc, rotation, saved);
+        }
+        self.heads.push(result?);
+        Ok(())
+    }
+
+    /// Probe connectors only on hotplug, keeping working scanouts and their CRTCs.
+    pub fn rescan(&mut self, saved: Option<&crate::settings::Display>, preferences: &Preferences) {
+        match probe_connectors(&self.manager, self.device, "") {
+            Ok(connectors) => refresh_connectors(
+                &mut self.connectors,
+                &mut self.heads,
+                self.device,
+                connectors,
+            ),
+            Err(e) => tracing::warn!("DRM hotplug: {e}"),
+        }
+        for g in &self.extra {
+            match probe_connectors(&g.manager, g.device, &g.connector_suffix) {
+                Ok(connectors) => {
+                    refresh_connectors(&mut self.connectors, &mut self.heads, g.device, connectors)
+                }
+                Err(e) => tracing::warn!("DRM {}: {e}", g.path.display()),
             }
         }
-        primary
+
+        // Match new connectors to free CRTCs per card. Existing heads keep their planes.
+        // Leave an emergency scanout running until a requested one is actually available.
+        let activate = |manager: &mut GbmDrmOutputManager,
+                        renderer: &mut GlesRenderer,
+                        heads: &mut Vec<Head>,
+                        device| {
+            activate_card(
+                manager,
+                renderer,
+                heads,
+                device,
+                &self.connectors,
+                preferences,
+                saved,
+            );
+        };
+        activate(
+            &mut self.manager,
+            &mut self.renderer,
+            &mut self.heads,
+            self.device,
+        );
+        for g in &mut self.extra {
+            activate(
+                &mut g.manager,
+                g.renderer.as_mut().unwrap_or(&mut self.renderer),
+                &mut self.heads,
+                g.device,
+            );
+        }
+
+        if self.heads.is_empty() {
+            for name in self
+                .connectors
+                .iter()
+                .filter(|c| c.spec.mode.is_some())
+                .map(|c| c.spec.name.clone())
+                .collect::<Vec<_>>()
+            {
+                if self
+                    .enable_connector(
+                        &name,
+                        preferences.get(&name).copied().unwrap_or_default().rotation,
+                        saved,
+                    )
+                    .is_ok()
+                {
+                    tracing::warn!("DRM: оставляю {name} включённым для доступа к настройкам");
+                    break;
+                }
+            }
+        }
+        self.retire_fallbacks(preferences);
     }
+
+    pub fn retire_fallbacks(&mut self, preferences: &Preferences) -> bool {
+        let before = self.heads.len();
+        let requested = |h: &Head| {
+            preferences
+                .get(&h.name)
+                .copied()
+                .unwrap_or_default()
+                .enabled
+        };
+        if !self.heads.iter().any(|h| requested(h) && h.presented) {
+            self.fallback_pending =
+                self.heads.iter().any(requested) && self.heads.iter().any(|h| !requested(h));
+            return false;
+        }
+        let mut pending = false;
+        self.heads.retain_mut(|h| {
+            if requested(h) {
+                return true;
+            }
+            // A stale vblank must be consumed by the old scanout before its CRTC is reused.
+            if h.pending {
+                pending = true;
+                return true;
+            }
+            match h.output.with_compositor(|c| c.clear()) {
+                Ok(()) => false,
+                Err(e) => {
+                    tracing::warn!("DRM {}: не удалось выключить временный вывод: {e}", h.name);
+                    true
+                }
+            }
+        });
+        self.fallback_pending = pending;
+        self.heads.len() != before
+    }
+
     /// Opens another card for its connectors.
     /// When the card supports EGL/GLES (NVIDIA, AMD, Intel), it gets its own `GlesRenderer`
     /// and native scanout swapchain so it never forces foreign VRAM buffers into the primary
     /// GPU's command stream; composed frames are copied via verified DMA-BUF or CPU damage copy.
     /// Display-only cards without EGL fall back to verified primary-allocated linear scanout.
     fn open_secondary(&mut self, path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
-        let fd = self.session.open(path, OPEN_FLAGS).map_err(|e| format!("{}: {e}", path.display()))?;
+        let fd = self
+            .session
+            .open(path, OPEN_FLAGS)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         let fd = DrmDeviceFd::new(DeviceFd::from(fd));
         let device = DrmNode::from_file(&fd)?.dev_id() as u64;
         if device == self.device || self.extra.iter().any(|g| g.device == device) {
             return Ok(());
         }
         let driver = driver_name(&fd);
-        tracing::info!("DRM: probing secondary card {} (driver {driver})", path.display());
+        tracing::info!(
+            "DRM: probing secondary card {} (driver {driver})",
+            path.display()
+        );
         let (drm, notifier) = DrmDevice::new(fd.clone(), true)?;
         let gbm = GbmDevice::new(fd.clone())?;
 
@@ -959,7 +1261,9 @@ impl DrmBackend {
                 );
                 let desc = match &strategy {
                     CopyStrategy::DmaCopy { .. } => format!("свой EGL, {detail}"),
-                    CopyStrategy::CpuCopy => format!("свой EGL, CPU-копирование повреждений ({detail})"),
+                    CopyStrategy::CpuCopy => {
+                        format!("свой EGL, CPU-копирование повреждений ({detail})")
+                    }
                 };
                 (manager, Some(sec_renderer), strategy, desc)
             }
@@ -969,7 +1273,10 @@ impl DrmBackend {
                     path.display(),
                 );
                 if self.driver == "nvidia-drm" {
-                    return Err(format!("EGL unavailable on secondary card ({egl_err}) and primary is nvidia-drm").into());
+                    return Err(format!(
+                        "EGL unavailable on secondary card ({egl_err}) and primary is nvidia-drm"
+                    )
+                    .into());
                 }
                 let linear: Vec<_> = self
                     .renderer
@@ -980,16 +1287,22 @@ impl DrmBackend {
                     .copied()
                     .collect();
                 if linear.is_empty() {
-                    return Err(format!("EGL unavailable ({egl_err}) and primary has no linear render formats").into());
+                    return Err(format!(
+                        "EGL unavailable ({egl_err}) and primary has no linear render formats"
+                    )
+                    .into());
                 }
-                let mut primary_alloc = GbmAllocator::new(self.gbm.clone(), GbmBufferFlags::RENDERING);
+                let mut primary_alloc =
+                    GbmAllocator::new(self.gbm.clone(), GbmBufferFlags::RENDERING);
                 let exporter = GbmFramebufferExporter::new(gbm, None);
                 let probe_bo = primary_alloc
                     .create_buffer(64, 64, COLOR_FORMATS[0], &[Modifier::Linear])
                     .map_err(|e| format!("probe primary linear bo: {e}"))?;
                 exporter
                     .add_framebuffer(&fd, ExportBuffer::Allocator(&probe_bo), false)
-                    .map_err(|e| format!("secondary cannot import primary linear framebuffer: {e}"))?;
+                    .map_err(|e| {
+                        format!("secondary cannot import primary linear framebuffer: {e}")
+                    })?;
                 drop(probe_bo);
                 let manager = GbmDrmOutputManager::new(
                     drm,
@@ -1008,10 +1321,12 @@ impl DrmBackend {
             }
         };
 
-        let token = self.handle.insert_source(notifier, move |event, metadata, state| match event {
-            DrmEvent::VBlank(crtc) => state.on_drm_vblank(device, crtc, metadata.take()),
-            DrmEvent::Error(e) => tracing::warn!("DRM: {e}"),
-        })?;
+        let token =
+            self.handle
+                .insert_source(notifier, move |event, metadata, state| match event {
+                    DrmEvent::VBlank(crtc) => state.on_drm_vblank(device, crtc, metadata.take()),
+                    DrmEvent::Error(e) => tracing::warn!("DRM: {e}"),
+                })?;
         tracing::info!(
             "DRM: вторая видеокарта {} (driver {driver}, {desc})",
             path.display(),
@@ -1020,6 +1335,7 @@ impl DrmBackend {
             manager,
             renderer,
             driver,
+            connector_suffix: secondary_connector_suffix(path),
             copy_strategy,
             device,
             path: path.to_path_buf(),
@@ -1037,8 +1353,11 @@ impl DrmBackend {
                     }
                 }
                 None => {
-                    let Some(i) = self.extra.iter().position(|g| g.device == device) else { continue };
+                    let Some(i) = self.extra.iter().position(|g| g.device == device) else {
+                        continue;
+                    };
                     self.heads.retain(|h| h.device != device);
+                    self.connectors.retain(|c| c.device != device);
                     let gone = self.extra.remove(i);
                     self.handle.remove(gone.token);
                     tracing::info!("DRM: видеокарта {} отключена", gone.path.display());
@@ -1047,172 +1366,252 @@ impl DrmBackend {
         }
     }
 }
-fn scan(
+fn secondary_connector_suffix(path: &std::path::Path) -> String {
+    let Some(node) = path.file_name() else {
+        return path.to_string_lossy().into_owned();
+    };
+    let syspath = std::path::Path::new("/sys/class/drm")
+        .join(node)
+        .join("device");
+    syspath
+        .canonicalize()
+        .ok()
+        .and_then(|p| {
+            p.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| node.to_string_lossy().into_owned())
+}
+
+fn probe_connectors(
+    manager: &GbmDrmOutputManager,
+    device: u64,
+    suffix: &str,
+) -> Result<Vec<ConnectedOutput>, Box<dyn std::error::Error>> {
+    let drm = manager.device();
+    let resources = drm.resource_handles()?;
+    Ok(resources
+        .connectors()
+        .iter()
+        .filter_map(|c| drm.get_connector(*c, true).ok())
+        .filter(|c| c.state() == connector::State::Connected)
+        .map(|info| {
+            let mut name = format!("{}-{}", info.interface().as_str(), info.interface_id());
+            if !suffix.is_empty() {
+                name.push('@');
+                name.push_str(suffix);
+            }
+            let candidates = info
+                .encoders()
+                .iter()
+                .filter_map(|e| drm.get_encoder(*e).ok())
+                .flat_map(|e| resources.filter_crtcs(e.possible_crtcs()))
+                .collect::<Vec<_>>();
+            let modes = info.modes().to_vec();
+            let physical_mm = info.size().map_or((0, 0), |(w, h)| (w as i32, h as i32));
+            ConnectedOutput {
+                spec: Connector {
+                    name,
+                    mode: preferred_mode(&modes).map(mode_info),
+                    physical_mm,
+                },
+                device,
+                handle: info.handle(),
+                candidates,
+                modes,
+            }
+        })
+        .collect())
+}
+
+fn preferred_mode(
+    modes: &[smithay::reexports::drm::control::Mode],
+) -> Option<smithay::reexports::drm::control::Mode> {
+    modes
+        .iter()
+        .copied()
+        .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
+        .or_else(|| modes.first().copied())
+}
+
+fn refresh_connectors(
+    inventory: &mut Vec<ConnectedOutput>,
+    heads: &mut Vec<Head>,
+    device: u64,
+    connected: Vec<ConnectedOutput>,
+) {
+    heads.retain_mut(|h| {
+        if h.device != device {
+            return true;
+        }
+        let connector = connected.iter().find(|c| {
+            c.handle == h.connector
+                && c.candidates.contains(&h.crtc)
+                && c.modes.iter().any(|m| {
+                    let mode = mode_info(*m);
+                    (mode.width, mode.height) == h.size && mode.refresh == h.refresh
+                })
+        });
+        if let Some(c) = connector {
+            h.modes.clone_from(&c.modes);
+            h.physical_mm = c.spec.physical_mm;
+            true
+        } else {
+            let _ = h.output.with_compositor(|c| c.clear());
+            false
+        }
+    });
+    inventory.retain(|c| c.device != device);
+    inventory.extend(connected);
+}
+
+fn activate_card(
     manager: &mut GbmDrmOutputManager,
     renderer: &mut GlesRenderer,
     heads: &mut Vec<Head>,
     device: u64,
-    fd: &DrmDeviceFd,
+    inventory: &[ConnectedOutput],
+    preferences: &Preferences,
     saved: Option<&crate::settings::Display>,
-) -> Result<(), Box<dyn std::error::Error>> {
-    {
-        let room = MAX_HEADS.saturating_sub(heads.iter().filter(|h| h.device != device).count());
-        let drm = manager.device();
-        let res = drm.resource_handles()?;
-        let connectors: Vec<_> = res
-            .connectors()
-            .iter()
-            .filter_map(|c| drm.get_connector(*c, true).ok())
-            .filter(|c| c.state() == connector::State::Connected && !c.modes().is_empty())
-            .take(room)
-            .collect();
-        let candidates: Vec<Vec<usize>> = connectors
-            .iter()
-            .map(|c| {
-                let mut choices: Vec<_> = c
-                    .encoders()
-                    .iter()
-                    .filter_map(|e| drm.get_encoder(*e).ok())
-                    .flat_map(|e| res.filter_crtcs(e.possible_crtcs()))
-                    .filter_map(|h| res.crtcs().iter().position(|v| *v == h))
-                    .collect();
-                choices.sort_unstable();
-                choices.dedup();
-                if let Some(existing) = heads
-                    .iter()
-                    .find(|h| h.device == device && h.connector == c.handle())
-                    .and_then(|h| res.crtcs().iter().position(|v| *v == h.crtc))
-                {
-                    if let Some(i) = choices.iter().position(|n| *n == existing) {
-                        choices.swap(0, i);
-                    }
-                }
-                choices
-            })
-            .collect();
-        let assignments = crate::monitors::assign_crtcs(&candidates, res.crtcs().len());
-        // Drop disconnected/reassigned scanouts first, freeing their CRTCs and planes.
-        heads.retain_mut(|h| {
-            if h.device != device {
-                return true;
-            }
-            let keep = connectors.iter().enumerate().any(|(i, c)| {
-                c.handle() == h.connector
-                    && assignments[i].is_some_and(|a| res.crtcs()[a] == h.crtc)
-                    && c.modes().iter().any(|m| {
-                        let mode = mode_info(*m);
-                        (mode.width, mode.height) == h.size && mode.refresh == h.refresh
-                    })
-            });
-            if !keep {
-                let _ = h.output.with_compositor(|c| c.clear());
-            }
-            keep
-        });
-        for (i, info) in connectors.into_iter().enumerate() {
-            let Some(assignment) = assignments[i] else {
-                tracing::warn!("DRM: нет свободного CRTC для {:?}", info.handle());
-                continue;
-            };
-            if let Some(h) = heads.iter_mut().find(|h| h.device == device && h.connector == info.handle()) {
-                h.modes = info.modes().to_vec();
-                h.physical_mm = info
-                    .size()
-                    .map(|(w, h)| (w as i32, h as i32))
-                    .unwrap_or((0, 0));
-                continue;
-            }
-            let name = format!("{}-{}", info.interface().as_str(), info.interface_id());
-            let preferred = info
-                .modes()
+) {
+    let to_activate: Vec<_> = inventory
+        .iter()
+        .filter(|c| {
+            c.device == device
+                && c.spec.mode.is_some()
+                && preferences
+                    .get(&c.spec.name)
+                    .copied()
+                    .unwrap_or_default()
+                    .enabled
+                && !heads.iter().any(|h| h.name == c.spec.name)
+        })
+        .collect();
+    let mut free = Vec::new();
+    let candidates: Vec<Vec<usize>> = to_activate
+        .iter()
+        .map(|c| {
+            c.candidates
                 .iter()
                 .copied()
-                .find(|m| m.mode_type().contains(ModeTypeFlags::PREFERRED))
-                .unwrap_or(info.modes()[0]);
-            let mut mode = saved
-                .filter(|s| s.name == name)
-                .and_then(|s| info.modes().iter().find(|m| mode_info(**m) == s.mode))
-                .copied()
-                .unwrap_or(preferred);
-            let crtc = res.crtcs()[assignment];
-            let create = |mode: smithay::reexports::drm::control::Mode,
-                          manager: &mut GbmDrmOutputManager,
-                          renderer: &mut GlesRenderer| {
-                let mode_info = mode_info(mode);
-                tracing::info!(
-                    "DRM: initializing {name} on card {device:#x}, {}x{} @ {} mHz",
-                    mode_info.width, mode_info.height, mode_info.refresh,
-                );
-                manager.initialize_output::<_, OutputElement>(
-                    crtc,
-                    mode,
-                    &[info.handle()],
-                    OutputModeSource::Static {
-                        size: (mode.size().0 as i32, mode.size().1 as i32).into(),
-                        scale: 1.0.into(),
-                        transform: Transform::Normal,
-                    },
-                    None,
-                    renderer,
-                    &DrmOutputRenderElements::default(),
-                )
-            };
-            let output = match create(mode, manager, renderer) {
-                Ok(o) => o,
-                Err(e) if mode != preferred => {
-                    tracing::warn!("DRM {name}: сохранённый режим недоступен: {e:?}");
-                    mode = preferred;
-                    match create(mode, manager, renderer) {
-                        Ok(o) => o,
-                        Err(e) => {
-                            tracing::warn!("DRM {name}: {e:?}");
-                            continue;
-                        }
+                .filter(|crtc| !heads.iter().any(|h| h.device == device && h.crtc == *crtc))
+                .map(|crtc| match free.iter().position(|f| *f == crtc) {
+                    Some(index) => index,
+                    None => {
+                        free.push(crtc);
+                        free.len() - 1
                     }
-                }
-                Err(e) => {
-                    tracing::warn!("DRM {name}: {e:?}");
-                    continue;
-                }
-            };
-            let vrr_supported = matches!(
-                output.with_compositor(|c| c.vrr_supported(info.handle())),
-                Ok(smithay::backend::drm::VrrSupport::Supported
-                    | smithay::backend::drm::VrrSupport::RequiresModeset)
-            );
-            let vrr_enabled = output.with_compositor(|c| c.vrr_enabled());
-            tracing::info!(
-                "DRM: {name} {}x{} (vrr_supported={vrr_supported})",
-                mode.size().0,
-                mode.size().1
-            );
-            heads.push(Head {
-                output,
-                device,
-                fd: fd.clone(),
-                connector: info.handle(),
-                crtc,
-                name,
-                size: (mode.size().0 as i32, mode.size().1 as i32),
-                refresh: mode_info(mode).refresh,
-                physical_mm: info
-                    .size()
-                    .map(|(w, h)| (w as i32, h as i32))
-                    .unwrap_or((0, 0)),
-                modes: info.modes().to_vec(),
-                pending: false,
-                protected: false,
-                queued_protected: false,
-                vrr_supported,
-                vrr_enabled,
-                dirty: true,
-                render_at: None,
-                bridge: None,
-            });
+                })
+                .collect()
+        })
+        .collect();
+    let assignments = crate::monitors::assign_crtcs(&candidates, free.len());
+    for (c, assignment) in to_activate.into_iter().zip(assignments) {
+        if heads.len() >= MAX_HEADS {
+            break;
+        }
+        let Some(index) = assignment else {
+            tracing::warn!("DRM: нет свободного CRTC для {}", c.spec.name);
+            continue;
+        };
+        let rotation = preferences
+            .get(&c.spec.name)
+            .copied()
+            .unwrap_or_default()
+            .rotation;
+        match create_head(manager, renderer, c, free[index], rotation, saved) {
+            Ok(head) => heads.push(head),
+            Err(e) => tracing::warn!("DRM: {e}"),
         }
     }
-    Ok(())
 }
+
+fn create_head(
+    manager: &mut GbmDrmOutputManager,
+    renderer: &mut GlesRenderer,
+    connector: &ConnectedOutput,
+    crtc: crtc::Handle,
+    rotation: Rotation,
+    saved: Option<&crate::settings::Display>,
+) -> Result<Head, String> {
+    let name = &connector.spec.name;
+    let preferred = preferred_mode(&connector.modes)
+        .ok_or_else(|| format!("{name}: нет поддерживаемых режимов"))?;
+    let mut mode = saved
+        .filter(|s| s.name == *name)
+        .and_then(|s| {
+            connector
+                .modes
+                .iter()
+                .copied()
+                .find(|m| mode_info(*m) == s.mode)
+        })
+        .unwrap_or(preferred);
+    let create = |mode: smithay::reexports::drm::control::Mode,
+                  manager: &mut GbmDrmOutputManager,
+                  renderer: &mut GlesRenderer| {
+        let info = mode_info(mode);
+        tracing::info!(
+            "DRM: initializing {name} on card {:#x}, {}x{} @ {} mHz",
+            connector.device,
+            info.width,
+            info.height,
+            info.refresh,
+        );
+        manager.initialize_output::<_, OutputElement>(
+            crtc,
+            mode,
+            &[connector.handle],
+            OutputModeSource::Static {
+                size: (i32::from(mode.size().0), i32::from(mode.size().1)).into(),
+                scale: 1.0.into(),
+                transform: rotation.transform(),
+            },
+            None,
+            renderer,
+            &DrmOutputRenderElements::default(),
+        )
+    };
+    let output = match create(mode, manager, renderer) {
+        Err(e) if mode != preferred => {
+            tracing::warn!("DRM {name}: сохранённый режим недоступен: {e:?}");
+            mode = preferred;
+            create(mode, manager, renderer)
+        }
+        result => result,
+    }
+    .map_err(|e| format!("{name}: не удалось включить дисплей: {e:?}"))?;
+    let vrr_supported = matches!(
+        output.with_compositor(|c| c.vrr_supported(connector.handle)),
+        Ok(smithay::backend::drm::VrrSupport::Supported
+            | smithay::backend::drm::VrrSupport::RequiresModeset)
+    );
+    let vrr_enabled = output.with_compositor(|c| c.vrr_enabled());
+    let info = mode_info(mode);
+    Ok(Head {
+        output,
+        device: connector.device,
+        fd: manager.device().device_fd().clone(),
+        connector: connector.handle,
+        crtc,
+        name: name.clone(),
+        size: (info.width, info.height),
+        refresh: info.refresh,
+        rotation,
+        physical_mm: connector.spec.physical_mm,
+        modes: connector.modes.clone(),
+        pending: false,
+        presented: false,
+        protected: false,
+        queued_protected: false,
+        vrr_supported,
+        vrr_enabled,
+        dirty: true,
+        render_at: None,
+        bridge: None,
+    })
+}
+
 /// `FEATHER_SINGLE_GPU=1` — только основная видеокарта, как до поддержки нескольких
 fn single_gpu() -> bool {
     std::env::var_os("FEATHER_SINGLE_GPU").is_some_and(|v| v != "0")
@@ -1220,6 +1619,7 @@ fn single_gpu() -> bool {
 pub fn init(
     handle: &LoopHandle<'static, FeatherCompositor>,
     saved: Option<&crate::settings::Display>,
+    preferences: &Preferences,
 ) -> Result<DrmBackend, Box<dyn std::error::Error>> {
     let (mut session, notifier) = LibSeatSession::new().map_err(|e| format!("libseat: {e}"))?;
     let seat = session.seat();
@@ -1230,10 +1630,7 @@ pub fn init(
         path.display(),
     );
     let fd = session
-        .open(
-            &path,
-            OPEN_FLAGS,
-        )
+        .open(&path, OPEN_FLAGS)
         .map_err(|e| format!("{}: {e}", path.display()))?;
     let fd = DrmDeviceFd::new(DeviceFd::from(fd));
     let driver = driver_name(&fd);
@@ -1281,7 +1678,9 @@ pub fn init(
             }
             let started = std::time::Instant::now();
             state.handle_input(event);
-            state.slow_steps.note(started.elapsed(), format_args!("событие ввода"));
+            state
+                .slow_steps
+                .note(started.elapsed(), format_args!("событие ввода"));
         },
     )?;
     handle.insert_source(drm_notifier, move |event, metadata, state| match event {
@@ -1293,15 +1692,20 @@ pub fn init(
         SessionEvent::ActivateSession => state.on_session_activate(),
     })?;
     handle.insert_source(UdevBackend::new(&seat)?, move |event, _, state| {
-        let crate::backend::Backend::Drm(d) = &mut state.backend else { return };
+        let crate::backend::Backend::Drm(d) = &mut state.backend else {
+            return;
+        };
         match event {
-            UdevEvent::Added { device_id, path } if !single_gpu => d.gpu_events.push((device_id as u64, Some(path))),
+            UdevEvent::Added { device_id, path } if !single_gpu => {
+                d.gpu_events.push((device_id as u64, Some(path)))
+            }
             UdevEvent::Removed { device_id } => d.gpu_events.push((device_id as u64, None)),
             _ => {}
         }
         d.hotplug_pending = true;
     })?;
     let mut backend = DrmBackend {
+        connectors: Vec::new(),
         heads: Vec::new(),
         session,
         renderer,
@@ -1316,6 +1720,7 @@ pub fn init(
         render_node,
         active: true,
         hotplug_pending: false,
+        fallback_pending: false,
         fd,
         size: (640, 480),
         refresh: 60000,
@@ -1324,13 +1729,17 @@ pub fn init(
         modes: Vec::new(),
     };
     if !single_gpu {
-        for other in all_gpus(&seat).unwrap_or_default().into_iter().filter(|p| *p != path) {
+        for other in all_gpus(&seat)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|p| *p != path)
+        {
             if let Err(e) = backend.open_secondary(&other) {
                 tracing::warn!("DRM: видеокарта {} не подключена: {e}", other.display());
             }
         }
     }
-    backend.rescan(saved)?;
+    backend.rescan(saved, preferences);
     let name = backend
         .heads
         .first()
@@ -1410,7 +1819,10 @@ mod tests {
         let hz60 = crate::render::refresh_period(60000).unwrap();
         assert_eq!(hz60.as_micros(), 16666);
         // A cheap frame waits until a quarter of the refresh is left
-        assert_eq!(deadline_wait(hz60, Duration::from_micros(650)), Some(hz60 / 2 + hz60 / 4));
+        assert_eq!(
+            deadline_wait(hz60, Duration::from_micros(650)),
+            Some(hz60 / 2 + hz60 / 4)
+        );
         // An expensive one starts as early as it needs: twice its cost plus a millisecond
         assert_eq!(deadline_wait(hz60, ms(4)), Some(hz60 - ms(9)));
         // At 144 Hz the 4 ms floor leaves under 3 ms of waiting
@@ -1418,7 +1830,13 @@ mod tests {
         assert_eq!(deadline_wait(hz144, Duration::ZERO), Some(hz144 - ms(4)));
         // No time to wait: compose right away
         assert_eq!(deadline_wait(hz60, ms(8)), None);
-        assert_eq!(deadline_wait(crate::render::refresh_period(240000).unwrap(), Duration::ZERO), None);
+        assert_eq!(
+            deadline_wait(
+                crate::render::refresh_period(240000).unwrap(),
+                Duration::ZERO
+            ),
+            None
+        );
         assert_eq!(crate::render::refresh_period(0), None);
     }
 
@@ -1509,8 +1927,11 @@ mod tests {
             (Fourcc::Argb8888, Modifier::Linear),
             (Fourcc::Argb8888, Modifier::Invalid),
         ]);
-        assert!(select_dma_candidates("amdgpu", "amdgpu", MultiGpuCopyMode::Cpu, &amd, &amd).is_err());
-        let same = select_dma_candidates("amdgpu", "amdgpu", MultiGpuCopyMode::Auto, &amd, &amd).unwrap();
+        assert!(
+            select_dma_candidates("amdgpu", "amdgpu", MultiGpuCopyMode::Cpu, &amd, &amd).is_err()
+        );
+        let same =
+            select_dma_candidates("amdgpu", "amdgpu", MultiGpuCopyMode::Auto, &amd, &amd).unwrap();
         assert_eq!(
             same,
             vec![
@@ -1519,8 +1940,13 @@ mod tests {
             ]
         );
         // Cross-vendor never passes tiled vendor modifiers
-        let intel = format_set(&[(Fourcc::Argb8888, tiled), (Fourcc::Argb8888, Modifier::Invalid)]);
-        assert!(select_dma_candidates("amdgpu", "i915", MultiGpuCopyMode::Auto, &amd, &intel).is_err());
+        let intel = format_set(&[
+            (Fourcc::Argb8888, tiled),
+            (Fourcc::Argb8888, Modifier::Invalid),
+        ]);
+        assert!(
+            select_dma_candidates("amdgpu", "i915", MultiGpuCopyMode::Auto, &amd, &intel).is_err()
+        );
     }
 
     #[test]
@@ -1544,7 +1970,10 @@ mod tests {
             .map(|i| Rectangle::new((100 + i * 30, 200).into(), (10, 10).into()))
             .collect();
         let collapsed = merge_copy_rects(&many, bounds);
-        assert_eq!(collapsed, vec![Rectangle::new((100, 200).into(), (160, 10).into())]);
+        assert_eq!(
+            collapsed,
+            vec![Rectangle::new((100, 200).into(), (160, 10).into())]
+        );
     }
 
     #[test]
@@ -1585,18 +2014,21 @@ mod tests {
     #[test]
     fn headless_two_context_dma_probe_and_cpu_patch_roundtrip() {
         use std::fs::OpenOptions;
-        let Some(node_path) = std::fs::read_dir("/dev/dri")
-            .ok()
-            .and_then(|rd| {
-                rd.filter_map(Result::ok)
-                    .map(|e| e.path())
-                    .find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("renderD")))
+        let Some(node_path) = std::fs::read_dir("/dev/dri").ok().and_then(|rd| {
+            rd.filter_map(Result::ok).map(|e| e.path()).find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("renderD"))
             })
-        else {
+        }) else {
             return;
         };
         let open_ctx = || -> Option<(GbmDevice<DrmDeviceFd>, GlesRenderer)> {
-            let file = OpenOptions::new().read(true).write(true).open(&node_path).ok()?;
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&node_path)
+                .ok()?;
             let fd = DrmDeviceFd::new(DeviceFd::from(std::os::fd::OwnedFd::from(file)));
             let gbm = GbmDevice::new(fd).ok()?;
             let egl = unsafe { EGLDisplay::new(gbm.clone()).ok()? };
@@ -1604,8 +2036,12 @@ mod tests {
             let renderer = unsafe { GlesRenderer::new(ctx).ok()? };
             Some((gbm, renderer))
         };
-        let Some((gbm1, mut primary)) = open_ctx() else { return };
-        let Some((_gbm2, mut secondary)) = open_ctx() else { return };
+        let Some((gbm1, mut primary)) = open_ctx() else {
+            return;
+        };
+        let Some((_gbm2, mut secondary)) = open_ctx() else {
+            return;
+        };
 
         // 1. Real copy-strategy negotiation + DMA-BUF probe across two separate EGL/GLES contexts.
         //    GPUs with explicit Linear modifiers (e.g. RDNA/Rembrandt/Intel) must pass the full
@@ -1639,7 +2075,11 @@ mod tests {
         let phys_size = Size::<i32, Physical>::from((w, h));
         let mut bridge = SecondaryBridge::new_cpu((w, h), &mut primary, &mut secondary)
             .expect("create CPU bridge");
-        let BridgeBacking::Cpu { offscreen, sec_texture } = &mut bridge.backing else {
+        let BridgeBacking::Cpu {
+            offscreen,
+            sec_texture,
+        } = &mut bridge.backing
+        else {
             unreachable!()
         };
 
@@ -1648,11 +2088,19 @@ mod tests {
         let bot = Rectangle::new((0, h / 2).into(), (w, h / 2).into());
         let full_mapping = {
             let mut fb = primary.bind(offscreen).unwrap();
-            let mut frame = primary.render(&mut fb, phys_size, Transform::Normal).unwrap();
-            frame.clear(Color32F::new(0.25, 0.50, 0.75, 1.0), &[top]).unwrap();
-            frame.clear(Color32F::new(0.75, 0.25, 0.50, 1.0), &[bot]).unwrap();
+            let mut frame = primary
+                .render(&mut fb, phys_size, Transform::Normal)
+                .unwrap();
+            frame
+                .clear(Color32F::new(0.25, 0.50, 0.75, 1.0), &[top])
+                .unwrap();
+            frame
+                .clear(Color32F::new(0.75, 0.25, 0.50, 1.0), &[bot])
+                .unwrap();
             let _ = frame.finish().unwrap();
-            primary.copy_framebuffer(&fb, Rectangle::from_size(buf_size), Fourcc::Abgr8888).unwrap()
+            primary
+                .copy_framebuffer(&fb, Rectangle::from_size(buf_size), Fourcc::Abgr8888)
+                .unwrap()
         };
         upload_cpu_patches(
             &mut primary,
@@ -1663,7 +2111,9 @@ mod tests {
         )
         .unwrap();
         let read_all = |sec: &mut GlesRenderer, tex: &GlesTexture| -> Vec<u8> {
-            let map = sec.copy_texture(tex, Rectangle::from_size(buf_size), Fourcc::Abgr8888).unwrap();
+            let map = sec
+                .copy_texture(tex, Rectangle::from_size(buf_size), Fourcc::Abgr8888)
+                .unwrap();
             sec.map_texture(&map).unwrap().to_vec()
         };
         let px1 = read_all(&mut secondary, sec_texture);
@@ -1675,10 +2125,16 @@ mod tests {
         let patch_buf = Rectangle::<i32, BufferCoord>::new((10, 40).into(), (16, 16).into());
         let patch_mapping = {
             let mut fb = primary.bind(offscreen).unwrap();
-            let mut frame = primary.render(&mut fb, phys_size, Transform::Normal).unwrap();
-            frame.clear(Color32F::new(0.10, 0.90, 0.20, 1.0), &[patch_phys]).unwrap();
+            let mut frame = primary
+                .render(&mut fb, phys_size, Transform::Normal)
+                .unwrap();
+            frame
+                .clear(Color32F::new(0.10, 0.90, 0.20, 1.0), &[patch_phys])
+                .unwrap();
             let _ = frame.finish().unwrap();
-            primary.copy_framebuffer(&fb, patch_buf, Fourcc::Abgr8888).unwrap()
+            primary
+                .copy_framebuffer(&fb, patch_buf, Fourcc::Abgr8888)
+                .unwrap()
         };
         upload_cpu_patches(
             &mut primary,
@@ -1722,7 +2178,12 @@ mod tests {
 /// FEATHER_RENDER_DEADLINE=0 composes right after each vblank, as before
 fn deadline_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| !matches!(std::env::var("FEATHER_RENDER_DEADLINE").as_deref(), Ok("0" | "off" | "false")))
+    *ON.get_or_init(|| {
+        !matches!(
+            std::env::var("FEATHER_RENDER_DEADLINE").as_deref(),
+            Ok("0" | "off" | "false")
+        )
+    })
 }
 
 /// When the next frame of `h`, which just flipped, should be composed: ahead of the next
@@ -1733,10 +2194,14 @@ fn render_deadline(h: &Head, frame_cost: std::time::Duration) -> Option<std::tim
     if !deadline_enabled() || h.vrr_enabled {
         return None;
     }
-    deadline_wait(crate::render::refresh_period(h.refresh)?, frame_cost).map(|wait| std::time::Instant::now() + wait)
+    deadline_wait(crate::render::refresh_period(h.refresh)?, frame_cost)
+        .map(|wait| std::time::Instant::now() + wait)
 }
 
-fn deadline_wait(period: std::time::Duration, frame_cost: std::time::Duration) -> Option<std::time::Duration> {
+fn deadline_wait(
+    period: std::time::Duration,
+    frame_cost: std::time::Duration,
+) -> Option<std::time::Duration> {
     use std::time::Duration;
     let margin = (frame_cost * 2 + Duration::from_millis(1)).max(Duration::from_millis(4));
     let wait = period.saturating_sub(margin).min(period / 2 + period / 4);
@@ -1744,22 +2209,42 @@ fn deadline_wait(period: std::time::Duration, frame_cost: std::time::Duration) -
 }
 
 impl FeatherCompositor {
-    pub fn on_drm_vblank(&mut self, device: u64, crtc: crtc::Handle, meta: Option<smithay::backend::drm::DrmEventMetadata>) {
+    pub fn on_drm_vblank(
+        &mut self,
+        device: u64,
+        crtc: crtc::Handle,
+        meta: Option<smithay::backend::drm::DrmEventMetadata>,
+    ) {
         use smithay::reexports::wayland_protocols::wp::presentation_time::server::wp_presentation_feedback::Kind;
         if let crate::backend::Backend::Drm(d) = &mut self.backend {
-            if let Some(h) = d.heads.iter_mut().find(|h| h.device == device && h.crtc == crtc && h.pending) {
+            if let Some(h) = d
+                .heads
+                .iter_mut()
+                .find(|h| h.device == device && h.crtc == crtc && h.pending)
+            {
                 let success = match h.output.frame_submitted() {
                     Ok(feedback) => {
                         if let Some(mut feedback) = feedback.flatten() {
                             // The kernel's flip timestamp; without one, now (still after the flip)
                             let (time, seq, flags) = match meta {
-                                Some(smithay::backend::drm::DrmEventMetadata { time: smithay::backend::drm::DrmEventTime::Monotonic(t), sequence }) => {
-                                    (t.into(), sequence as u64, Kind::Vsync | Kind::HwClock | Kind::HwCompletion)
-                                }
-                                _ => (smithay::utils::Clock::<smithay::utils::Monotonic>::new().now(), 0, Kind::Vsync | Kind::HwCompletion),
+                                Some(smithay::backend::drm::DrmEventMetadata {
+                                    time: smithay::backend::drm::DrmEventTime::Monotonic(t),
+                                    sequence,
+                                }) => (
+                                    t.into(),
+                                    sequence as u64,
+                                    Kind::Vsync | Kind::HwClock | Kind::HwCompletion,
+                                ),
+                                _ => (
+                                    smithay::utils::Clock::<smithay::utils::Monotonic>::new().now(),
+                                    0,
+                                    Kind::Vsync | Kind::HwCompletion,
+                                ),
                             };
                             let refresh = match crate::render::refresh_period(h.refresh) {
-                                Some(p) if h.vrr_enabled => smithay::wayland::presentation::Refresh::variable(p),
+                                Some(p) if h.vrr_enabled => {
+                                    smithay::wayland::presentation::Refresh::variable(p)
+                                }
                                 Some(p) => smithay::wayland::presentation::Refresh::fixed(p),
                                 None => smithay::wayland::presentation::Refresh::Unknown,
                             };
@@ -1775,6 +2260,7 @@ impl FeatherCompositor {
                     }
                 };
                 h.pending = false;
+                h.presented |= success;
                 h.protected = success && h.queued_protected;
             }
             self.frame_pending = d.heads.iter().any(|h| h.pending);
@@ -1786,13 +2272,13 @@ impl FeatherCompositor {
     }
     pub fn flush_hotplug(&mut self) {
         let specs = if let crate::backend::Backend::Drm(d) = &mut self.backend {
-            if !d.active || !d.hotplug_pending {
+            if !d.active {
                 return;
             }
-            d.hotplug_pending = false;
-            d.apply_gpu_events();
-            if let Err(e) = d.rescan(self.display_preference.as_ref()) {
-                tracing::warn!("DRM hotplug: {e}");
+            if std::mem::take(&mut d.hotplug_pending) {
+                d.apply_gpu_events();
+                d.rescan(self.display_preference.as_ref(), &self.output_preferences);
+            } else if !d.fallback_pending || !d.retire_fallbacks(&self.output_preferences) {
                 return;
             }
             self.frame_pending = d.heads.iter().any(|h| h.pending);
@@ -1844,6 +2330,7 @@ impl FeatherCompositor {
                 h.output.reset_buffers();
                 h.reset_bridge();
                 h.pending = false;
+                h.presented = false;
                 h.protected = false;
             }
             d.hotplug_pending = true;

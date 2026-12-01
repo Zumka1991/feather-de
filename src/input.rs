@@ -1,12 +1,10 @@
 use std::time::Instant;
 
 use smithay::{
-    backend::{
-        input::{
-            AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, GestureBeginEvent,
-            GesturePinchUpdateEvent, GestureSwipeUpdateEvent, InputBackend, InputEvent, KeyState,
-            KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
-        },
+    backend::input::{
+        AbsolutePositionEvent, Axis, AxisSource, ButtonState, Event, GestureBeginEvent,
+        GesturePinchUpdateEvent, GestureSwipeUpdateEvent, InputBackend, InputEvent, KeyState,
+        KeyboardKeyEvent, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
     },
     desktop::{find_popup_root_surface, PopupManager},
     input::{
@@ -21,6 +19,7 @@ use smithay::{
 use crate::{
     apps::BuiltinWindowKind,
     launchpad::LaunchpadHit,
+    monitors::{Rect, Rotation},
     shell::{AppIcon, DockTarget, ShellClickAction},
     theme::{TITLEBAR_HEIGHT, TOP_BAR_HEIGHT},
     window::{Edges, ResizeAnchor, WindowBackend},
@@ -48,6 +47,23 @@ const SWIPE_THRESHOLD: f64 = 48.0;
 const SWIPE_AXIS_RATIO: f64 = 1.3;
 const PINCH_IN_SCALE: f64 = 0.78;
 const PINCH_OUT_SCALE: f64 = 1.28;
+
+fn absolute_output_position(
+    rect: Rect,
+    rotation: Rotation,
+    normalized: Point<f64, Logical>,
+) -> Point<f64, Logical> {
+    // Smithay renders the scene into the scanout using the inverse output transform.
+    // The absolute device reports positions in that scanout, so map them back to the scene.
+    let position = rotation
+        .transform()
+        .transform_point_in(normalized, &(1.0, 1.0).into());
+    rect.clamp(
+        f64::from(rect.x) + position.x * f64::from(rect.w),
+        f64::from(rect.y) + position.y * f64::from(rect.h),
+    )
+    .into()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GestureAction {
@@ -172,20 +188,36 @@ pub(crate) enum KeyAction {
     PipToggle,
     PipGhostToggle,
     /// Alt/Super+Tab: open the app switcher or move the selection
-    SwitcherStep { reverse: bool },
+    SwitcherStep {
+        reverse: bool,
+    },
     SwitcherCommit,
     SwitcherCancel,
     /// Alt/Super+`: the next window of the frontmost app, without a panel
-    CycleAppWindows { reverse: bool },
+    CycleAppWindows {
+        reverse: bool,
+    },
     /// Ctrl+Alt+←/→ (Shift: take the front window along)
-    Space { delta: i32, carry: bool },
+    Space {
+        delta: i32,
+        carry: bool,
+    },
     /// Super+1…9 / Super+Shift+1…9: jump directly to desktop 1…9 (Shift carries the front window)
-    SpaceJump { target: u32, carry: bool },
+    SpaceJump {
+        target: u32,
+        carry: bool,
+    },
     /// Ctrl+Alt+↑ toggles; Escape/Return while open
-    Mission { focus_hover: bool, close_only: bool },
+    Mission {
+        focus_hover: bool,
+        close_only: bool,
+    },
     SwitchVt(i32),
     /// Print: screen, Shift+Print: region/window selection, Alt+Print: active window
-    Screenshot { shift: bool, alt: bool },
+    Screenshot {
+        shift: bool,
+        alt: bool,
+    },
     /// Super+Alt+5 / Ctrl+Shift+Print: macOS-style Screen Capture & Video Recording HUD
     ScreenRecorder,
     ScreenRecorderStart,
@@ -203,8 +235,12 @@ pub(crate) enum KeyAction {
 /// the top, reverse moves the top one just below the lowest matching. The top entry must
 /// match (it is the frontmost app); false when fewer than two match.
 fn cycle_stack<T>(stack: &mut Vec<T>, matches: impl Fn(&T) -> bool, reverse: bool) -> bool {
-    let Some(lowest) = stack.iter().position(&matches) else { return false };
-    let Some(top) = stack.iter().rposition(&matches) else { return false };
+    let Some(lowest) = stack.iter().position(&matches) else {
+        return false;
+    };
+    let Some(top) = stack.iter().rposition(&matches) else {
+        return false;
+    };
     if lowest == top {
         return false;
     }
@@ -239,14 +275,46 @@ pub fn space_digit_index(keycode_raw: u32, raw_sym: u32, latin_sym: Option<u32>)
 #[cfg(test)]
 mod cycle_tests {
     #[test]
+    fn absolute_drm_input_follows_scanout_rotation_and_output_origin() {
+        use super::{absolute_output_position, Rect, Rotation};
+        let rect = Rect {
+            x: -600,
+            y: 120,
+            w: 600,
+            h: 800,
+        };
+        let point = (0.25, 0.125).into();
+        for (rotation, expected) in Rotation::ALL.into_iter().zip([
+            (-450.0, 220.0),
+            (-75.0, 320.0),
+            (-150.0, 820.0),
+            (-525.0, 720.0),
+        ]) {
+            let position = absolute_output_position(rect, rotation, point);
+            assert_eq!((position.x, position.y), expected);
+        }
+        let corner = absolute_output_position(rect, Rotation::Right, (1.0, 0.0).into());
+        assert_eq!((corner.x, corner.y), (-1.0, 919.0));
+    }
+
+    #[test]
     fn space_digits_work_across_layouts_shift_symbols_and_keypad() {
         use smithay::input::keyboard::keysyms as k;
         // Physical top-row 1…9 (XKB = evdev + 8 = 10…18) even with Russian Shift symbols (! " № ; % : ? * ()
-        assert_eq!(super::space_digit_index(10, k::KEY_exclam, Some(k::KEY_exclam)), Some(0));
+        assert_eq!(
+            super::space_digit_index(10, k::KEY_exclam, Some(k::KEY_exclam)),
+            Some(0)
+        );
         assert_eq!(super::space_digit_index(11, k::KEY_quotedbl, None), Some(1));
         assert_eq!(super::space_digit_index(12, 0x06b0, None), Some(2)); // № in Russian layout
-        assert_eq!(super::space_digit_index(14, k::KEY_percent, Some(k::KEY_percent)), Some(4));
-        assert_eq!(super::space_digit_index(18, k::KEY_parenleft, None), Some(8));
+        assert_eq!(
+            super::space_digit_index(14, k::KEY_percent, Some(k::KEY_percent)),
+            Some(4)
+        );
+        assert_eq!(
+            super::space_digit_index(18, k::KEY_parenleft, None),
+            Some(8)
+        );
         // Key 0 (evdev 11 -> XKB 19) is reserved for Cmd+0 layout equalize
         assert_eq!(super::space_digit_index(19, k::KEY_0, Some(k::KEY_0)), None);
         // Keypad 1…9 fallback
@@ -255,9 +323,18 @@ mod cycle_tests {
     }
     #[test]
     fn resized_extent_follows_the_grabbed_edge_within_limits() {
-        assert_eq!(super::resized_extent(400, 30, false, true, 280, i32::MAX), 430);
-        assert_eq!(super::resized_extent(400, 30, true, false, 280, i32::MAX), 370);
-        assert_eq!(super::resized_extent(400, 300, true, false, 280, i32::MAX), 280);
+        assert_eq!(
+            super::resized_extent(400, 30, false, true, 280, i32::MAX),
+            430
+        );
+        assert_eq!(
+            super::resized_extent(400, 30, true, false, 280, i32::MAX),
+            370
+        );
+        assert_eq!(
+            super::resized_extent(400, 300, true, false, 280, i32::MAX),
+            280
+        );
         assert_eq!(super::resized_extent(400, 300, false, true, 280, 600), 600);
         assert_eq!(super::resized_extent(400, 30, false, false, 280, 600), 400);
     }
@@ -269,13 +346,28 @@ mod cycle_tests {
         // Bottom → top; 'a' windows belong to the frontmost app, others stay in place
         let mut s: Vec<&str> = vec!["a1", "x", "a2", "y", "a3"];
         let a = |w: &&str| w.starts_with('a');
-        let tops: Vec<_> = (0..3).map(|_| { assert!(super::cycle_stack(&mut s, a, false)); *s.iter().rev().find(|w| a(w)).unwrap() }).collect();
+        let tops: Vec<_> = (0..3)
+            .map(|_| {
+                assert!(super::cycle_stack(&mut s, a, false));
+                *s.iter().rev().find(|w| a(w)).unwrap()
+            })
+            .collect();
         assert_eq!(tops, ["a1", "a2", "a3"], "forward visits all, then returns");
-        assert_eq!(s.iter().filter(|w| !a(w)).copied().collect::<Vec<_>>(), ["x", "y"]);
+        assert_eq!(
+            s.iter().filter(|w| !a(w)).copied().collect::<Vec<_>>(),
+            ["x", "y"]
+        );
         assert!(super::cycle_stack(&mut s, a, true));
-        assert_eq!(*s.iter().rev().find(|w| a(w)).unwrap(), "a2", "reverse goes back");
+        assert_eq!(
+            *s.iter().rev().find(|w| a(w)).unwrap(),
+            "a2",
+            "reverse goes back"
+        );
         let mut one = vec!["x", "a1"];
-        assert!(!super::cycle_stack(&mut one, a, false), "a single window does nothing");
+        assert!(
+            !super::cycle_stack(&mut one, a, false),
+            "a single window does nothing"
+        );
     }
 
     #[test]
@@ -289,22 +381,34 @@ mod cycle_tests {
         // 3-finger horizontal swipe with natural touchpad: left (-dx) -> next space (+1)
         g.swipe_begin(3);
         assert_eq!(g.swipe_update(-20.0, 2.0, true), None);
-        assert_eq!(g.swipe_update(-32.0, 1.0, true), Some(GestureAction::SpaceStep(1)));
+        assert_eq!(
+            g.swipe_update(-32.0, 1.0, true),
+            Some(GestureAction::SpaceStep(1))
+        );
         // Subsequent updates in the same swipe do not double-fire
         assert_eq!(g.swipe_update(-40.0, 0.0, true), None);
         g.swipe_end();
 
         // Non-natural touchpad reverses horizontal direction
         g.swipe_begin(4);
-        assert_eq!(g.swipe_update(-55.0, 0.0, false), Some(GestureAction::SpaceStep(-1)));
+        assert_eq!(
+            g.swipe_update(-55.0, 0.0, false),
+            Some(GestureAction::SpaceStep(-1))
+        );
         g.swipe_end();
 
         // 3-finger vertical swipe up (-dy) opens Mission Control; down (+dy) closes it
         g.swipe_begin(3);
-        assert_eq!(g.swipe_update(3.0, -52.0, true), Some(GestureAction::OpenMission));
+        assert_eq!(
+            g.swipe_update(3.0, -52.0, true),
+            Some(GestureAction::OpenMission)
+        );
         g.swipe_end();
         g.swipe_begin(4);
-        assert_eq!(g.swipe_update(-2.0, 54.0, true), Some(GestureAction::CloseMission));
+        assert_eq!(
+            g.swipe_update(-2.0, 54.0, true),
+            Some(GestureAction::CloseMission)
+        );
         g.swipe_end();
 
         // 4-finger pinch in/out controls Launchpad
@@ -321,7 +425,13 @@ mod cycle_tests {
 
 /// New length of one window side dragged by `d` from the `start` or `end` edge
 fn resized_extent(len: i32, d: i32, start: bool, end: bool, min: i32, max: i32) -> i32 {
-    let len = if end { len + d } else if start { len - d } else { len };
+    let len = if end {
+        len + d
+    } else if start {
+        len - d
+    } else {
+        len
+    };
     len.clamp(min, max)
 }
 
@@ -343,8 +453,11 @@ impl FeatherCompositor {
     pub fn handle_input<B: InputBackend>(&mut self, event: InputEvent<B>) {
         if matches!(
             &event,
-            InputEvent::Keyboard { .. } | InputEvent::PointerButton { .. } | InputEvent::PointerAxis { .. }
-                | InputEvent::GestureSwipeBegin { .. } | InputEvent::GesturePinchBegin { .. }
+            InputEvent::Keyboard { .. }
+                | InputEvent::PointerButton { .. }
+                | InputEvent::PointerAxis { .. }
+                | InputEvent::GestureSwipeBegin { .. }
+                | InputEvent::GesturePinchBegin { .. }
         ) {
             self.api_invalidate_view();
         }
@@ -366,7 +479,9 @@ impl FeatherCompositor {
         if activity && self.activity() {
             return;
         }
-        if activity { self.pointer_capture_suspended = false; }
+        if activity {
+            self.pointer_capture_suspended = false;
+        }
         match event {
             InputEvent::Keyboard { event } => self.on_keyboard::<B>(event),
             InputEvent::PointerMotion { event } => {
@@ -375,26 +490,50 @@ impl FeatherCompositor {
                 self.game_relative_motion(delta, event.delta_unaccel(), Event::time(&event));
                 let p = crate::monitors::project(
                     &self.monitor_rects(),
-                    (self.pointer_location.x + delta.x, self.pointer_location.y + delta.y),
+                    (
+                        self.pointer_location.x + delta.x,
+                        self.pointer_location.y + delta.y,
+                    ),
                 );
                 let pos = Point::from(p);
                 self.on_pointer_motion(pos, Event::time_msec(&event));
             }
             InputEvent::PointerMotionAbsolute { event } => {
-                let r = self
+                let monitor = self
                     .monitors
                     .iter()
                     .find(|m| self.preview_monitor.as_ref() == Some(&m.info.name))
-                    .or_else(|| self.primary_monitor())
-                    .map(|m| m.info.rect)
-                    .unwrap_or_else(|| self.monitor_at(0.0, 0.0));
-                let local = event.position_transformed((r.w, r.h).into());
-                let pos = Point::from((local.x + r.x as f64, local.y + r.y as f64));
+                    .or_else(|| self.primary_monitor());
+                let r = monitor.map_or_else(|| self.monitor_at(0.0, 0.0), |m| m.info.rect);
+                let pos = match &self.backend {
+                    crate::backend::Backend::Drm(_) => {
+                        let rotation = monitor.map_or(Rotation::Normal, |m| m.info.rotation);
+                        let normalized = event.position_transformed((1, 1).into());
+                        absolute_output_position(r, rotation, normalized)
+                    }
+                    crate::backend::Backend::Winit(b) if self.virtual_displays.is_some() => {
+                        let host = b.window_size();
+                        let (viewport, scale) =
+                            crate::monitors::virtual_viewport(r, (host.w, host.h));
+                        let p = event.position_transformed((host.w, host.h).into());
+                        let x = f64::from(r.x) + (p.x - f64::from(viewport.x)) / scale;
+                        let y = f64::from(r.y) + (p.y - f64::from(viewport.y)) / scale;
+                        r.clamp(x, y).into()
+                    }
+                    _ => {
+                        let p = event.position_transformed((r.w, r.h).into());
+                        (p.x + f64::from(r.x), p.y + f64::from(r.y)).into()
+                    }
+                };
                 self.on_pointer_motion(pos, Event::time_msec(&event));
             }
             InputEvent::PointerButton { event } => {
                 self.needs_redraw = true;
-                self.on_pointer_button(event.button_code(), event.state(), Event::time_msec(&event));
+                self.on_pointer_button(
+                    event.button_code(),
+                    event.state(),
+                    Event::time_msec(&event),
+                );
                 self.sync_modal_keyboard_focus();
             }
             InputEvent::PointerAxis { event } => self.on_pointer_axis::<B>(event),
@@ -404,7 +543,10 @@ impl FeatherCompositor {
             }
             InputEvent::GestureSwipeUpdate { event } => {
                 let natural = self.pointer_config.natural_touchpad;
-                if let Some(action) = self.gestures.swipe_update(event.delta_x(), event.delta_y(), natural) {
+                if let Some(action) =
+                    self.gestures
+                        .swipe_update(event.delta_x(), event.delta_y(), natural)
+                {
                     self.apply_gesture_action(action);
                 }
             }
@@ -479,7 +621,7 @@ impl FeatherCompositor {
     fn on_keyboard<B: InputBackend>(&mut self, event: B::KeyboardKeyEvent) {
         let keycode = event.key_code();
         let key_state = event.state();
-        self.process_keyboard_key(keycode,key_state,Event::time_msec(&event));
+        self.process_keyboard_key(keycode, key_state, Event::time_msec(&event));
     }
 }
 
@@ -563,11 +705,22 @@ impl FeatherCompositor {
             }
         }
     }
-    pub fn debug_keyboard_key(&mut self,evdev:u32,pressed:bool){
-        self.process_keyboard_key((evdev+8).into(),if pressed{KeyState::Pressed}else{KeyState::Released},self.start_time.elapsed().as_millis() as u32);
+    pub fn debug_keyboard_key(&mut self, evdev: u32, pressed: bool) {
+        self.process_keyboard_key(
+            (evdev + 8).into(),
+            if pressed {
+                KeyState::Pressed
+            } else {
+                KeyState::Released
+            },
+            self.start_time.elapsed().as_millis() as u32,
+        );
     }
     pub fn is_modifier_keycode(keycode: smithay::input::keyboard::Keycode) -> bool {
-        matches!(keycode.raw().saturating_sub(8), 29 | 42 | 54 | 56 | 97 | 100 | 125 | 126)
+        matches!(
+            keycode.raw().saturating_sub(8),
+            29 | 42 | 54 | 56 | 97 | 100 | 125 | 126
+        )
     }
     pub fn release_latched_modifiers(&mut self, time: u32) {
         let to_release: Vec<_> = self
@@ -581,14 +734,23 @@ impl FeatherCompositor {
             self.latched_modifiers.remove(&mod_code);
             let consumed = self.shell.switcher_keys.remove(&mod_code);
             let serial = SERIAL_COUNTER.next_serial();
-            if keyboard.input::<(), _>(
-                self,
-                mod_code,
-                KeyState::Released,
-                serial,
-                time,
-                |_, _, _| if consumed { FilterResult::Intercept(()) } else { FilterResult::Forward },
-            ).is_some() {
+            if keyboard
+                .input::<(), _>(
+                    self,
+                    mod_code,
+                    KeyState::Released,
+                    serial,
+                    time,
+                    |_, _, _| {
+                        if consumed {
+                            FilterResult::Intercept(())
+                        } else {
+                            FilterResult::Forward
+                        }
+                    },
+                )
+                .is_some()
+            {
                 self.clear_forwarded_pressed_key(mod_code, serial, time, true);
             }
         }
@@ -602,13 +764,18 @@ impl FeatherCompositor {
                 }
                 if self.keyboard.modifier_state().caps_lock {
                     self.toggle_caps_lock(time);
-                    self.caps_hold = Some(CapsHold { done: true, timer: None });
+                    self.caps_hold = Some(CapsHold {
+                        done: true,
+                        timer: None,
+                    });
                     return;
                 }
                 let timer = self
                     .loop_handle
                     .insert_source(
-                        smithay::reexports::calloop::timer::Timer::from_duration(std::time::Duration::from_millis(CAPS_HOLD_MS)),
+                        smithay::reexports::calloop::timer::Timer::from_duration(
+                            std::time::Duration::from_millis(CAPS_HOLD_MS),
+                        ),
                         |_, _, st| {
                             st.caps_held_long();
                             smithay::reexports::calloop::timer::TimeoutAction::Drop
@@ -618,7 +785,9 @@ impl FeatherCompositor {
                 self.caps_hold = Some(CapsHold { done: false, timer });
             }
             KeyState::Released => {
-                let Some(hold) = self.caps_hold.take() else { return };
+                let Some(hold) = self.caps_hold.take() else {
+                    return;
+                };
                 if let Some(timer) = hold.timer {
                     self.loop_handle.remove(timer);
                 }
@@ -635,7 +804,9 @@ impl FeatherCompositor {
         }
     }
     pub fn caps_held_long(&mut self) {
-        let Some(hold) = self.caps_hold.as_mut() else { return };
+        let Some(hold) = self.caps_hold.as_mut() else {
+            return;
+        };
         hold.timer = None;
         if !hold.done {
             hold.done = true;
@@ -648,7 +819,14 @@ impl FeatherCompositor {
     fn toggle_caps_lock(&mut self, time: u32) {
         let keyboard = self.keyboard.clone();
         for state in [KeyState::Pressed, KeyState::Released] {
-            keyboard.input::<(), _>(self, CAPS_KEYCODE.into(), state, SERIAL_COUNTER.next_serial(), time, |_, _, _| FilterResult::Forward);
+            keyboard.input::<(), _>(
+                self,
+                CAPS_KEYCODE.into(),
+                state,
+                SERIAL_COUNTER.next_serial(),
+                time,
+                |_, _, _| FilterResult::Forward,
+            );
         }
         if self.lock.active {
             let caps = self.keyboard.modifier_state().caps_lock;
@@ -656,17 +834,41 @@ impl FeatherCompositor {
         }
         self.needs_redraw = true;
     }
-    fn emit_typing_key_sound(&mut self, keycode: smithay::input::keyboard::Keycode, key_state: KeyState) {
+    fn emit_typing_key_sound(
+        &mut self,
+        keycode: smithay::input::keyboard::Keycode,
+        key_state: KeyState,
+    ) {
         let evdev = keycode.raw().saturating_sub(8);
         let allowed = self.typing_sound_allowed();
-        let (profile, volume) = (self.keyboard_config.typing_profile, self.keyboard_config.typing_volume);
-        self.typing_sound.key_event(evdev, key_state == KeyState::Pressed, allowed, profile, volume);
+        let (profile, volume) = (
+            self.keyboard_config.typing_profile,
+            self.keyboard_config.typing_volume,
+        );
+        self.typing_sound.key_event(
+            evdev,
+            key_state == KeyState::Pressed,
+            allowed,
+            profile,
+            volume,
+        );
     }
-    fn process_keyboard_key(&mut self,keycode:smithay::input::keyboard::Keycode,key_state:KeyState,time:u32){
+    fn process_keyboard_key(
+        &mut self,
+        keycode: smithay::input::keyboard::Keycode,
+        key_state: KeyState,
+        time: u32,
+    ) {
         // Кольцо программ: детектор тапа Super видит каждую клавишу до любых ранних выходов
         let is_super = matches!(keycode.raw().saturating_sub(8), 125 | 126);
         let others_held = self.keyboard.pressed_keys().iter().any(|k| *k != keycode);
-        let super_tapped = self.super_tap.key(keycode.raw(), is_super, key_state == KeyState::Pressed, others_held, time);
+        let super_tapped = self.super_tap.key(
+            keycode.raw(),
+            is_super,
+            key_state == KeyState::Pressed,
+            others_held,
+            time,
+        );
         if keycode.raw() == CAPS_KEYCODE
             && self.keyboard_config.caps == crate::settings::Caps::Layout
             && !self.capturing_shortcut()
@@ -726,427 +928,620 @@ impl FeatherCompositor {
         let held = keyboard.pressed_keys();
         let down = |evdev: u32| {
             let code: smithay::input::keyboard::Keycode = (evdev + 8).into();
-            if code == keycode { key_state == KeyState::Pressed } else { held.contains(&code) }
+            if code == keycode {
+                key_state == KeyState::Pressed
+            } else {
+                held.contains(&code)
+            }
         };
         let switcher_alt = down(56);
         let switcher_shift = down(42) || down(54);
-        let intercepted = keyboard.input::<(), _>(self, keycode, key_state, serial, time, |st, mods, keysym_handle| {
-            if key_state==KeyState::Released && st.shell.switcher_keys.remove(&keycode) {
-                return FilterResult::Intercept(());
-            }
-            let repeat_sym = keysym_handle.modified_sym();
-            let repeat_latin = keysym_handle.raw_latin_sym_or_raw_current_sym().unwrap_or(repeat_sym);
-            if key_state == KeyState::Pressed {
-                repeat_candidate = st.repeat_candidate(repeat_sym, repeat_latin, mods);
-            }
-            let layout_idx = keysym_handle.xkb().lock().unwrap().active_layout().0;
-            if st.active_layout_index!=layout_idx as usize{st.refresh_input_source(layout_idx as usize);st.needs_redraw=true;}
-            // Nothing in the desktop (including emergency quit and screenshots) runs locked.
-            if st.lock.active {
-                if key_state==KeyState::Pressed && mods.ctrl && mods.alt {
-                    let sym=keysym_handle.modified_sym().raw();
-                    if (keysyms::KEY_XF86Switch_VT_1..=keysyms::KEY_XF86Switch_VT_12).contains(&sym) {
-                        deferred=Some(KeyAction::SwitchVt((sym-keysyms::KEY_XF86Switch_VT_1+1) as i32));return FilterResult::Intercept(());
-                    }
-                    if (keysyms::KEY_F1..=keysyms::KEY_F12).contains(&sym) {
-                        deferred=Some(KeyAction::SwitchVt((sym-keysyms::KEY_F1+1) as i32));
+        let intercepted = keyboard
+            .input::<(), _>(
+                self,
+                keycode,
+                key_state,
+                serial,
+                time,
+                |st, mods, keysym_handle| {
+                    if key_state == KeyState::Released && st.shell.switcher_keys.remove(&keycode) {
                         return FilterResult::Intercept(());
                     }
-                }
-                if st.lock.external() {return FilterResult::Forward;}
-                if key_state==KeyState::Pressed {
-                    let sym=keysym_handle.modified_sym();
-                    if st.lock.key(sym.raw(),sym.key_char(),mods.ctrl,mods.shift,mods.caps_lock) {deferred=Some(KeyAction::Unlock);}
-                    st.needs_redraw=true;
-                }
-                return FilterResult::Intercept(());
-            }
-            if let Some(key) = crate::controls::AudioKey::from_keysym(repeat_sym.raw()) {
-                if key_state == KeyState::Pressed { deferred = Some(KeyAction::Audio(key)); }
-                return FilterResult::Intercept(());
-            }
-            // Media keys go to the current MPRIS player; with none they stay with the focused app
-            if let Some(command) = crate::mpris::Command::from_keysym(repeat_sym.raw()).filter(|_| st.shell.cc.media.is_some()) {
-                if key_state == KeyState::Pressed { deferred = Some(KeyAction::Shell(ShellClickAction::Media(command))); }
-                return FilterResult::Intercept(());
-            }
-            if st.capturing_shortcut() {
-                if key_state == KeyState::Pressed {
-                    st.capture_shortcut(repeat_sym.raw(), repeat_latin.raw(), mods);
-                }
-                repeat_candidate = None;
-                return FilterResult::Intercept(());
-            }
-            if key_state==KeyState::Pressed && mods.logo && keysym_handle.raw_latin_sym_or_raw_current_sym().is_some_and(|sym|sym.raw()==keysyms::KEY_l) {
-                deferred=Some(KeyAction::Lock);return FilterResult::Intercept(());
-            }
-            let system_chord=mods.ctrl&&mods.alt;
-            // The password dialog owns the keyboard; only VT/system chords pass.
-            if st.auth.is_open() && !system_chord {
-                if key_state==KeyState::Pressed {
-                    let sym=keysym_handle.modified_sym();
-                    if let Some(cmd)=st.auth.key(sym.raw(),sym.key_char(),mods.ctrl,mods.caps_lock) {deferred=Some(KeyAction::Auth(cmd));}
-                    st.needs_redraw=true;
-                }
-                return FilterResult::Intercept(());
-            }
-            if st.shell.control_center_open && st.shell.cc.page==crate::control_panel::Page::Password && !system_chord {
-                if key_state==KeyState::Pressed {
-                    let sym=keysym_handle.modified_sym();
-                    if let Some(action)=st.shell.cc.key(sym.raw(),sym.key_char(),mods.ctrl,mods.shift) {deferred=Some(KeyAction::Shell(action));}
-                    st.shell.overlay_dirty=true;
-                }
-                return FilterResult::Intercept(());
-            }
-            // App switcher: active while Alt (or Super) is held
-            if st.shell.switcher.is_some() {
-                let sym = keysym_handle.modified_sym().raw();
-                if key_state == KeyState::Released {
-                    if !mods.alt && !switcher_alt && !mods.logo {
-                        deferred = Some(KeyAction::SwitcherCommit);
-                        // Focus left the old window when the switcher opened; intercepting the
-                        // Alt release keeps Smithay's forwarded_pressed_keys clean and avoids a
-                        // lone Alt release into the client (Firefox menu bar).
-                        return FilterResult::Intercept(());
+                    let repeat_sym = keysym_handle.modified_sym();
+                    let repeat_latin = keysym_handle
+                        .raw_latin_sym_or_raw_current_sym()
+                        .unwrap_or(repeat_sym);
+                    if key_state == KeyState::Pressed {
+                        repeat_candidate = st.repeat_candidate(repeat_sym, repeat_latin, mods);
                     }
-                    // Keys the switcher consumed must not be released into the client
-                    return match sym {
-                        keysyms::KEY_Tab
-                        | keysyms::KEY_ISO_Left_Tab
-                        | keysyms::KEY_Left
-                        | keysyms::KEY_Right
-                        | keysyms::KEY_grave
-                        | keysyms::KEY_Escape
-                        | keysyms::KEY_Return => FilterResult::Intercept(()),
-                        _ => FilterResult::Forward,
-                    };
-                }
-                if matches!(sym,keysyms::KEY_Tab|keysyms::KEY_ISO_Left_Tab|keysyms::KEY_Right|keysyms::KEY_grave|keysyms::KEY_Left|keysyms::KEY_Escape|keysyms::KEY_Return) {
-                    st.shell.switcher_keys.insert(keycode);
-                }
-                match sym {
-                    keysyms::KEY_Tab | keysyms::KEY_ISO_Left_Tab => {
-                        deferred = Some(KeyAction::SwitcherStep {
-                            reverse: mods.shift || switcher_shift || sym == keysyms::KEY_ISO_Left_Tab,
-                        });
+                    let layout_idx = keysym_handle.xkb().lock().unwrap().active_layout().0;
+                    if st.active_layout_index != layout_idx as usize {
+                        st.refresh_input_source(layout_idx as usize);
+                        st.needs_redraw = true;
                     }
-                    keysyms::KEY_Right | keysyms::KEY_grave => {
-                        deferred = Some(KeyAction::SwitcherStep { reverse: false })
-                    }
-                    keysyms::KEY_Left => deferred = Some(KeyAction::SwitcherStep { reverse: true }),
-                    keysyms::KEY_Escape => deferred = Some(KeyAction::SwitcherCancel),
-                    keysyms::KEY_Return => deferred = Some(KeyAction::SwitcherCommit),
-                    _ => {}
-                }
-                return FilterResult::Intercept(());
-            }
-            if key_state == KeyState::Pressed {
-                let raw = keysym_handle.modified_sym().raw();
-                // Ctrl+Alt+F1…F12 (XF86Switch_VT_n) and the emergency exit Ctrl+Alt+Backspace
-                if (keysyms::KEY_XF86Switch_VT_1..=keysyms::KEY_XF86Switch_VT_12).contains(&raw) {
-                    deferred = Some(KeyAction::SwitchVt((raw - keysyms::KEY_XF86Switch_VT_1 + 1) as i32));
-                    return FilterResult::Intercept(());
-                }
-                // Brightness keys: ±10 %, like macOS F1/F2 (laptop panels and DDC/CI monitors)
-                if matches!(raw, keysyms::KEY_XF86MonBrightnessUp | keysyms::KEY_XF86MonBrightnessDown) && st.shell.cc.brightness.is_some() {
-                    let step = if raw == keysyms::KEY_XF86MonBrightnessUp { 0.1 } else { -0.1 };
-                    let value = st.shell.cc.brightness.unwrap_or(1.0) + step;
-                    deferred = Some(KeyAction::Shell(ShellClickAction::SetBrightness(((value * 10.0).round() / 10.0).clamp(0.0, 1.0))));
-                    return FilterResult::Intercept(());
-                }
-                // Ctrl+Shift+Print or Super+Alt+5 (⌥⌘5): macOS-style Screen Capture & Video Recording HUD
-                if (raw == keysyms::KEY_Print || raw == keysyms::KEY_Sys_Req) && mods.ctrl && mods.shift {
-                    deferred = Some(KeyAction::ScreenRecorder);
-                    return FilterResult::Intercept(());
-                }
-                if mods.logo
-                    && mods.alt
-                    && !mods.ctrl
-                    && !mods.shift
-                    && st.keybindings.chord(crate::shortcuts::Action::ScreenRecorder)
-                        == Some(crate::shortcuts::Action::ScreenRecorder.default_chord())
-                {
-                    let latin = keysym_handle.raw_latin_sym_or_raw_current_sym().map(|s| s.raw());
-                    if space_digit_index(keycode.raw(), raw, latin) == Some(4) {
-                        deferred = Some(KeyAction::ScreenRecorder);
-                        return FilterResult::Intercept(());
-                    }
-                }
-                if st.screencast.is_open() {
-                    if raw == keysyms::KEY_Escape {
-                        deferred = Some(KeyAction::ScreenRecorder);
-                        return FilterResult::Intercept(());
-                    }
-                    if matches!(raw, keysyms::KEY_Return | keysyms::KEY_KP_Enter | keysyms::KEY_space) {
-                        deferred = Some(KeyAction::ScreenRecorderStart);
-                        return FilterResult::Intercept(());
-                    }
-                }
-                // Alt+Print arrives as Sys_Req on most layouts
-                if raw == keysyms::KEY_Print || raw == keysyms::KEY_Sys_Req {
-                    deferred = Some(KeyAction::Screenshot { shift: mods.shift, alt: mods.alt });
-                    return FilterResult::Intercept(());
-                }
-                if st.screenshot_select.is_some() && raw == keysyms::KEY_Escape {
-                    deferred = Some(KeyAction::Screenshot { shift: false, alt: false });
-                    return FilterResult::Intercept(());
-                }
-                if mods.ctrl && mods.alt && !mods.logo && raw == keysyms::KEY_Down {
-                    deferred = Some(KeyAction::Mission {focus_hover:false,close_only:true});
-                    return FilterResult::Intercept(());
-                }
-                if st.mission_open() && matches!(raw, keysyms::KEY_Escape | keysyms::KEY_Return | keysyms::KEY_KP_Enter) {
-                    deferred = Some(KeyAction::Mission { focus_hover: raw != keysyms::KEY_Escape, close_only: true });
-                    return FilterResult::Intercept(());
-                }
-                // Ctrl+Alt+Del, as in Windows: the task manager, even over a hung full-screen app
-                if mods.ctrl && mods.alt && !mods.logo && matches!(raw, keysyms::KEY_Delete | keysyms::KEY_KP_Delete) {
-                    deferred = Some(KeyAction::Shell(ShellClickAction::TaskManager));
-                    return FilterResult::Intercept(());
-                }
-                if mods.ctrl && mods.alt && raw == keysyms::KEY_BackSpace {
-                    deferred = Some(KeyAction::Shell(ShellClickAction::QuitCompositor));
-                    return FilterResult::Intercept(());
-                }
-            }
-            // Кольцо программ владеет клавиатурой, пока открыто; системные сочетания, снимки и
-            // блокировка обработаны выше. Нажатые им клавиши не отпускаются в программу.
-            if st.shell.ring.is_some() && !system_chord {
-                if key_state == KeyState::Pressed && !FeatherCompositor::is_modifier_keycode(keycode) {
-                    st.shell.switcher_keys.insert(keycode);
-                    let sym = keysym_handle.modified_sym();
-                    deferred = FeatherCompositor::ring_key_for(sym.raw(), sym.key_char(), mods.shift || switcher_shift).map(KeyAction::Ring);
-                    repeat_candidate = None;
-                    return FilterResult::Intercept(());
-                }
-                return FilterResult::Forward;
-            }
-            if key_state == KeyState::Pressed && (mods.alt || switcher_alt || mods.logo) {
-                let raw = keysym_handle.modified_sym().raw();
-                if raw == keysyms::KEY_Tab || raw == keysyms::KEY_ISO_Left_Tab {
-                    st.shell.switcher_keys.insert(keycode);
-                    deferred = Some(KeyAction::SwitcherStep {
-                        reverse: mods.shift || switcher_shift || raw == keysyms::KEY_ISO_Left_Tab,
-                    });
-                    return FilterResult::Intercept(());
-                }
-                // The key left of 1 in any layout (` in Latin, ё in Russian)
-                let latin = keysym_handle.raw_latin_sym_or_raw_current_sym().map(|s| s.raw());
-                if matches!(latin, Some(keysyms::KEY_grave | keysyms::KEY_asciitilde)) {
-                    st.shell.switcher_keys.insert(keycode);
-                    deferred = Some(KeyAction::CycleAppWindows { reverse: mods.shift });
-                    return FilterResult::Intercept(());
-                }
-            }
-
-
-            if key_state != KeyState::Pressed {
-                if st.shell.spotlight_open || st.shell.launchpad.is_some() || st.mission_open() {
-                    return FilterResult::Intercept(());
-                }
-                return FilterResult::Forward;
-            }
-
-            let sym = keysym_handle.modified_sym();
-            let latin_sym = keysym_handle.raw_latin_sym_or_raw_current_sym().unwrap_or(sym);
-            // The visible nested desktop owns the manual-control chord.
-            if mods.logo && mods.shift && !mods.ctrl && !mods.alt
-                && matches!(latin_sym.raw(), keysyms::KEY_u | keysyms::KEY_U)
-                && st.windows.iter().any(|window| window.activated && window.larvis)
-            {
-                return FilterResult::Forward;
-            }
-            if let Some(action) = st.keybindings.action(crate::shortcuts::Chord::new(mods, latin_sym.raw())) {
-                deferred = st.shortcut_action(action);
-                repeat_candidate = None;
-                return FilterResult::Intercept(());
-            }
-            if mods.logo && !mods.ctrl && !mods.alt {
-                if let Some(target) = space_digit_index(keycode.raw(), sym.raw(), Some(latin_sym.raw())) {
-                    deferred = Some(KeyAction::SpaceJump {
-                        target,
-                        carry: mods.shift,
-                    });
-                    repeat_candidate = None;
-                    return FilterResult::Intercept(());
-                }
-            }
-
-            // Keys for the desktop icons when no window has the keyboard
-            let shell_idle = st.shell.open_menu.is_none() && !st.shell.spotlight_open && st.shell.launchpad.is_none()
-                && !st.shell.control_center_open && st.shell.switcher.is_none();
-            if st.shell.scratch_open && shell_idle && !st.mission_open() && st.shell.ring.is_none() && mods.logo {
-                let dir = match sym.raw() {
-                    keysyms::KEY_Left => Some(crate::tiling::Dir::Left),
-                    keysyms::KEY_Right => Some(crate::tiling::Dir::Right),
-                    keysyms::KEY_Up => Some(crate::tiling::Dir::Up),
-                    keysyms::KEY_Down => Some(crate::tiling::Dir::Down),
-                    _ => None,
-                };
-                if let Some(dir) = dir {
-                    if (mods.ctrl || mods.alt) && !mods.shift {
-                        deferred = Some(KeyAction::Tile(dir));
-                        repeat_candidate = None;
-                        return FilterResult::Intercept(());
-                    }
-                    if mods.shift && !mods.ctrl && !mods.alt {
-                        deferred = Some(KeyAction::ScratchSwap(dir));
-                        repeat_candidate = None;
-                        return FilterResult::Intercept(());
-                    }
-                    if !mods.ctrl && !mods.alt && !mods.shift {
-                        deferred = Some(KeyAction::ScratchFocus(dir));
-                        repeat_candidate = None;
-                        return FilterResult::Intercept(());
-                    }
-                }
-                if !mods.alt && !mods.shift && matches!(latin_sym.raw(), keysyms::KEY_0 | keysyms::KEY_KP_0) {
-                    deferred = Some(KeyAction::ScratchEqualize);
-                    repeat_candidate = None;
-                    return FilterResult::Intercept(());
-                }
-            } else if st.current_space_managed() && shell_idle && !st.mission_open() && st.shell.ring.is_none() && mods.logo {
-                let dir = match sym.raw() {
-                    keysyms::KEY_Left => Some(crate::tiling::Dir::Left),
-                    keysyms::KEY_Right => Some(crate::tiling::Dir::Right),
-                    keysyms::KEY_Up => Some(crate::tiling::Dir::Up),
-                    keysyms::KEY_Down => Some(crate::tiling::Dir::Down),
-                    _ => None,
-                };
-                if let Some(dir) = dir {
-                    if (mods.ctrl || mods.alt) && !mods.shift {
-                        deferred = Some(KeyAction::Tile(dir));
-                        repeat_candidate = None;
-                        return FilterResult::Intercept(());
-                    }
-                    if mods.shift && !mods.ctrl && !mods.alt {
-                        deferred = Some(KeyAction::SpaceLayoutSwap(dir));
-                        repeat_candidate = None;
-                        return FilterResult::Intercept(());
-                    }
-                    if !mods.ctrl && !mods.alt && !mods.shift {
-                        deferred = Some(KeyAction::SpaceLayoutFocus(dir));
-                        repeat_candidate = None;
-                        return FilterResult::Intercept(());
-                    }
-                }
-                if !mods.alt && !mods.shift && matches!(latin_sym.raw(), keysyms::KEY_0 | keysyms::KEY_KP_0) {
-                    deferred = Some(KeyAction::SpaceLayoutEqualize);
-                    repeat_candidate = None;
-                    return FilterResult::Intercept(());
-                }
-                if st.current_space_mode() == crate::space_layout::SpaceMode::Tape && !mods.ctrl && !mods.alt && !mods.shift {
-                    if matches!(latin_sym.raw(), keysyms::KEY_r | keysyms::KEY_R) {
-                        deferred = Some(KeyAction::SpaceLayoutCycleWidth);
-                        repeat_candidate = None;
-                        return FilterResult::Intercept(());
-                    }
-                    if sym.raw() == keysyms::KEY_Home {
-                        deferred = Some(KeyAction::SpaceLayoutFocusEdge(true));
-                        repeat_candidate = None;
-                        return FilterResult::Intercept(());
-                    }
-                    if sym.raw() == keysyms::KEY_End {
-                        deferred = Some(KeyAction::SpaceLayoutFocusEdge(false));
-                        repeat_candidate = None;
-                        return FilterResult::Intercept(());
-                    }
-                }
-            }
-            if shell_idle && st.desktop_key(latin_sym.raw(), mods.ctrl) {
-                return FilterResult::Intercept(());
-            }
-            if (st.shell.open_menu.is_some() || st.shell.center_open) && sym.raw() == keysyms::KEY_Escape {
-                st.shell.close_menus();
-                return FilterResult::Intercept(());
-            }
-            if st.shell.open_menu==Some(crate::shell::TopMenu::Input){
-                let direction=match sym.raw(){keysyms::KEY_Down=>Some(1),keysyms::KEY_Up=>Some(-1),keysyms::KEY_Return|keysyms::KEY_KP_Enter=>Some(0),_=>None};
-                if let Some(direction)=direction{if let Some(action)=st.shell.input_menu_key(direction){deferred=Some(KeyAction::Shell(action));}return FilterResult::Intercept(());}
-            }
-            if matches!(st.shell.open_menu, Some(crate::shell::TopMenu::Client(_)|crate::shell::TopMenu::Tray(_))) {
-                let direction = match sym.raw() {
-                    keysyms::KEY_Down => Some(1), keysyms::KEY_Up => Some(-1),
-                    keysyms::KEY_Right => Some(2), keysyms::KEY_Left => Some(-2),
-                    keysyms::KEY_Return | keysyms::KEY_KP_Enter => Some(0), _ => None,
-                };
-                if let Some(direction) = direction {
-                    if let Some(action) = st.shell.client_menu_key(direction) { deferred = Some(KeyAction::Shell(action)); }
-                    return FilterResult::Intercept(());
-                }
-            }
-
-            if mods.logo {
-                if mods.shift && matches!(latin_sym.raw(), keysyms::KEY_r | keysyms::KEY_R) {
-                    deferred = Some(KeyAction::Shell(ShellClickAction::HotReloadShell));
-                    return FilterResult::Intercept(());
-                }
-                match latin_sym.raw() {
-                    keysyms::KEY_equal | keysyms::KEY_plus | keysyms::KEY_minus => {
-                        deferred = Some(KeyAction::Shell(ShellClickAction::CycleHiDpiScale));
-                        return FilterResult::Intercept(());
-                    }
-                    _ => {}
-                }
-            }
-
-            if st.edit_builtin_key(sym, latin_sym, mods.ctrl, mods.shift, &mut deferred) {
-                return FilterResult::Intercept(());
-            }
-
-            if let Some(top_win) = st.windows.iter_mut().rev().find(|w| w.is_visible()) {
-                match top_win.backend {
-                    WindowBackend::Builtin(BuiltinWindowKind::QuickNotes) => match sym.raw() {
-                        keysyms::KEY_BackSpace => {
-                            st.notes_buffer.pop();
-                            top_win.dirty = true;
-                            return FilterResult::Intercept(());
-                        }
-                        keysyms::KEY_Return | keysyms::KEY_KP_Enter => {
-                            st.notes_buffer.push('\n');
-                            top_win.dirty = true;
-                            return FilterResult::Intercept(());
-                        }
-                        _ => {
-                            if let Some(ch) = sym.key_char() {
-                                if !ch.is_control() {
-                                    st.notes_buffer.push(ch);
-                                    top_win.dirty = true;
-                                    return FilterResult::Intercept(());
-                                }
-                            }
-                        }
-                    },
-                    WindowBackend::Builtin(BuiltinWindowKind::ShortcutsGuide) => {
-                        let ch = top_win.height as f32;
-                        let input_sc = st.keyboard_config.switch().label();
-                        match st.shortcuts_guide.on_key(
-                            sym,
-                            latin_sym,
-                            mods.ctrl,
-                            mods.shift,
-                            ch,
-                            &st.keybindings,
-                            input_sc,
-                        ) {
-                            crate::shortcuts_guide::KeyOutcome::Repaint => {
-                                top_win.dirty = true;
+                    // Nothing in the desktop (including emergency quit and screenshots) runs locked.
+                    if st.lock.active {
+                        if key_state == KeyState::Pressed && mods.ctrl && mods.alt {
+                            let sym = keysym_handle.modified_sym().raw();
+                            if (keysyms::KEY_XF86Switch_VT_1..=keysyms::KEY_XF86Switch_VT_12)
+                                .contains(&sym)
+                            {
+                                deferred = Some(KeyAction::SwitchVt(
+                                    (sym - keysyms::KEY_XF86Switch_VT_1 + 1) as i32,
+                                ));
                                 return FilterResult::Intercept(());
                             }
-                            crate::shortcuts_guide::KeyOutcome::CloseWindow => {
-                                deferred = Some(KeyAction::CloseTop);
+                            if (keysyms::KEY_F1..=keysyms::KEY_F12).contains(&sym) {
+                                deferred =
+                                    Some(KeyAction::SwitchVt((sym - keysyms::KEY_F1 + 1) as i32));
+                                return FilterResult::Intercept(());
+                            }
+                        }
+                        if st.lock.external() {
+                            return FilterResult::Forward;
+                        }
+                        if key_state == KeyState::Pressed {
+                            let sym = keysym_handle.modified_sym();
+                            if st.lock.key(
+                                sym.raw(),
+                                sym.key_char(),
+                                mods.ctrl,
+                                mods.shift,
+                                mods.caps_lock,
+                            ) {
+                                deferred = Some(KeyAction::Unlock);
+                            }
+                            st.needs_redraw = true;
+                        }
+                        return FilterResult::Intercept(());
+                    }
+                    if let Some(key) = crate::controls::AudioKey::from_keysym(repeat_sym.raw()) {
+                        if key_state == KeyState::Pressed {
+                            deferred = Some(KeyAction::Audio(key));
+                        }
+                        return FilterResult::Intercept(());
+                    }
+                    // Media keys go to the current MPRIS player; with none they stay with the focused app
+                    if let Some(command) = crate::mpris::Command::from_keysym(repeat_sym.raw())
+                        .filter(|_| st.shell.cc.media.is_some())
+                    {
+                        if key_state == KeyState::Pressed {
+                            deferred = Some(KeyAction::Shell(ShellClickAction::Media(command)));
+                        }
+                        return FilterResult::Intercept(());
+                    }
+                    if st.capturing_shortcut() {
+                        if key_state == KeyState::Pressed {
+                            st.capture_shortcut(repeat_sym.raw(), repeat_latin.raw(), mods);
+                        }
+                        repeat_candidate = None;
+                        return FilterResult::Intercept(());
+                    }
+                    if key_state == KeyState::Pressed
+                        && mods.logo
+                        && keysym_handle
+                            .raw_latin_sym_or_raw_current_sym()
+                            .is_some_and(|sym| sym.raw() == keysyms::KEY_l)
+                    {
+                        deferred = Some(KeyAction::Lock);
+                        return FilterResult::Intercept(());
+                    }
+                    let system_chord = mods.ctrl && mods.alt;
+                    // The password dialog owns the keyboard; only VT/system chords pass.
+                    if st.auth.is_open() && !system_chord {
+                        if key_state == KeyState::Pressed {
+                            let sym = keysym_handle.modified_sym();
+                            if let Some(cmd) =
+                                st.auth
+                                    .key(sym.raw(), sym.key_char(), mods.ctrl, mods.caps_lock)
+                            {
+                                deferred = Some(KeyAction::Auth(cmd));
+                            }
+                            st.needs_redraw = true;
+                        }
+                        return FilterResult::Intercept(());
+                    }
+                    if st.shell.control_center_open
+                        && st.shell.cc.page == crate::control_panel::Page::Password
+                        && !system_chord
+                    {
+                        if key_state == KeyState::Pressed {
+                            let sym = keysym_handle.modified_sym();
+                            if let Some(action) =
+                                st.shell
+                                    .cc
+                                    .key(sym.raw(), sym.key_char(), mods.ctrl, mods.shift)
+                            {
+                                deferred = Some(KeyAction::Shell(action));
+                            }
+                            st.shell.overlay_dirty = true;
+                        }
+                        return FilterResult::Intercept(());
+                    }
+                    // App switcher: active while Alt (or Super) is held
+                    if st.shell.switcher.is_some() {
+                        let sym = keysym_handle.modified_sym().raw();
+                        if key_state == KeyState::Released {
+                            if !mods.alt && !switcher_alt && !mods.logo {
+                                deferred = Some(KeyAction::SwitcherCommit);
+                                // Focus left the old window when the switcher opened; intercepting the
+                                // Alt release keeps Smithay's forwarded_pressed_keys clean and avoids a
+                                // lone Alt release into the client (Firefox menu bar).
+                                return FilterResult::Intercept(());
+                            }
+                            // Keys the switcher consumed must not be released into the client
+                            return match sym {
+                                keysyms::KEY_Tab
+                                | keysyms::KEY_ISO_Left_Tab
+                                | keysyms::KEY_Left
+                                | keysyms::KEY_Right
+                                | keysyms::KEY_grave
+                                | keysyms::KEY_Escape
+                                | keysyms::KEY_Return => FilterResult::Intercept(()),
+                                _ => FilterResult::Forward,
+                            };
+                        }
+                        if matches!(
+                            sym,
+                            keysyms::KEY_Tab
+                                | keysyms::KEY_ISO_Left_Tab
+                                | keysyms::KEY_Right
+                                | keysyms::KEY_grave
+                                | keysyms::KEY_Left
+                                | keysyms::KEY_Escape
+                                | keysyms::KEY_Return
+                        ) {
+                            st.shell.switcher_keys.insert(keycode);
+                        }
+                        match sym {
+                            keysyms::KEY_Tab | keysyms::KEY_ISO_Left_Tab => {
+                                deferred = Some(KeyAction::SwitcherStep {
+                                    reverse: mods.shift
+                                        || switcher_shift
+                                        || sym == keysyms::KEY_ISO_Left_Tab,
+                                });
+                            }
+                            keysyms::KEY_Right | keysyms::KEY_grave => {
+                                deferred = Some(KeyAction::SwitcherStep { reverse: false })
+                            }
+                            keysyms::KEY_Left => {
+                                deferred = Some(KeyAction::SwitcherStep { reverse: true })
+                            }
+                            keysyms::KEY_Escape => deferred = Some(KeyAction::SwitcherCancel),
+                            keysyms::KEY_Return => deferred = Some(KeyAction::SwitcherCommit),
+                            _ => {}
+                        }
+                        return FilterResult::Intercept(());
+                    }
+                    if key_state == KeyState::Pressed {
+                        let raw = keysym_handle.modified_sym().raw();
+                        // Ctrl+Alt+F1…F12 (XF86Switch_VT_n) and the emergency exit Ctrl+Alt+Backspace
+                        if (keysyms::KEY_XF86Switch_VT_1..=keysyms::KEY_XF86Switch_VT_12)
+                            .contains(&raw)
+                        {
+                            deferred = Some(KeyAction::SwitchVt(
+                                (raw - keysyms::KEY_XF86Switch_VT_1 + 1) as i32,
+                            ));
+                            return FilterResult::Intercept(());
+                        }
+                        // Brightness keys: ±10 %, like macOS F1/F2 (laptop panels and DDC/CI monitors)
+                        if matches!(
+                            raw,
+                            keysyms::KEY_XF86MonBrightnessUp | keysyms::KEY_XF86MonBrightnessDown
+                        ) && st.shell.cc.brightness.is_some()
+                        {
+                            let step = if raw == keysyms::KEY_XF86MonBrightnessUp {
+                                0.1
+                            } else {
+                                -0.1
+                            };
+                            let value = st.shell.cc.brightness.unwrap_or(1.0) + step;
+                            deferred = Some(KeyAction::Shell(ShellClickAction::SetBrightness(
+                                ((value * 10.0).round() / 10.0).clamp(0.0, 1.0),
+                            )));
+                            return FilterResult::Intercept(());
+                        }
+                        // Ctrl+Shift+Print or Super+Alt+5 (⌥⌘5): macOS-style Screen Capture & Video Recording HUD
+                        if (raw == keysyms::KEY_Print || raw == keysyms::KEY_Sys_Req)
+                            && mods.ctrl
+                            && mods.shift
+                        {
+                            deferred = Some(KeyAction::ScreenRecorder);
+                            return FilterResult::Intercept(());
+                        }
+                        if mods.logo
+                            && mods.alt
+                            && !mods.ctrl
+                            && !mods.shift
+                            && st
+                                .keybindings
+                                .chord(crate::shortcuts::Action::ScreenRecorder)
+                                == Some(crate::shortcuts::Action::ScreenRecorder.default_chord())
+                        {
+                            let latin = keysym_handle
+                                .raw_latin_sym_or_raw_current_sym()
+                                .map(|s| s.raw());
+                            if space_digit_index(keycode.raw(), raw, latin) == Some(4) {
+                                deferred = Some(KeyAction::ScreenRecorder);
+                                return FilterResult::Intercept(());
+                            }
+                        }
+                        if st.screencast.is_open() {
+                            if raw == keysyms::KEY_Escape {
+                                deferred = Some(KeyAction::ScreenRecorder);
+                                return FilterResult::Intercept(());
+                            }
+                            if matches!(
+                                raw,
+                                keysyms::KEY_Return | keysyms::KEY_KP_Enter | keysyms::KEY_space
+                            ) {
+                                deferred = Some(KeyAction::ScreenRecorderStart);
+                                return FilterResult::Intercept(());
+                            }
+                        }
+                        // Alt+Print arrives as Sys_Req on most layouts
+                        if raw == keysyms::KEY_Print || raw == keysyms::KEY_Sys_Req {
+                            deferred = Some(KeyAction::Screenshot {
+                                shift: mods.shift,
+                                alt: mods.alt,
+                            });
+                            return FilterResult::Intercept(());
+                        }
+                        if st.screenshot_select.is_some() && raw == keysyms::KEY_Escape {
+                            deferred = Some(KeyAction::Screenshot {
+                                shift: false,
+                                alt: false,
+                            });
+                            return FilterResult::Intercept(());
+                        }
+                        if mods.ctrl && mods.alt && !mods.logo && raw == keysyms::KEY_Down {
+                            deferred = Some(KeyAction::Mission {
+                                focus_hover: false,
+                                close_only: true,
+                            });
+                            return FilterResult::Intercept(());
+                        }
+                        if st.mission_open()
+                            && matches!(
+                                raw,
+                                keysyms::KEY_Escape | keysyms::KEY_Return | keysyms::KEY_KP_Enter
+                            )
+                        {
+                            deferred = Some(KeyAction::Mission {
+                                focus_hover: raw != keysyms::KEY_Escape,
+                                close_only: true,
+                            });
+                            return FilterResult::Intercept(());
+                        }
+                        // Ctrl+Alt+Del, as in Windows: the task manager, even over a hung full-screen app
+                        if mods.ctrl
+                            && mods.alt
+                            && !mods.logo
+                            && matches!(raw, keysyms::KEY_Delete | keysyms::KEY_KP_Delete)
+                        {
+                            deferred = Some(KeyAction::Shell(ShellClickAction::TaskManager));
+                            return FilterResult::Intercept(());
+                        }
+                        if mods.ctrl && mods.alt && raw == keysyms::KEY_BackSpace {
+                            deferred = Some(KeyAction::Shell(ShellClickAction::QuitCompositor));
+                            return FilterResult::Intercept(());
+                        }
+                    }
+                    // Кольцо программ владеет клавиатурой, пока открыто; системные сочетания, снимки и
+                    // блокировка обработаны выше. Нажатые им клавиши не отпускаются в программу.
+                    if st.shell.ring.is_some() && !system_chord {
+                        if key_state == KeyState::Pressed
+                            && !FeatherCompositor::is_modifier_keycode(keycode)
+                        {
+                            st.shell.switcher_keys.insert(keycode);
+                            let sym = keysym_handle.modified_sym();
+                            deferred = FeatherCompositor::ring_key_for(
+                                sym.raw(),
+                                sym.key_char(),
+                                mods.shift || switcher_shift,
+                            )
+                            .map(KeyAction::Ring);
+                            repeat_candidate = None;
+                            return FilterResult::Intercept(());
+                        }
+                        return FilterResult::Forward;
+                    }
+                    if key_state == KeyState::Pressed && (mods.alt || switcher_alt || mods.logo) {
+                        let raw = keysym_handle.modified_sym().raw();
+                        if raw == keysyms::KEY_Tab || raw == keysyms::KEY_ISO_Left_Tab {
+                            st.shell.switcher_keys.insert(keycode);
+                            deferred = Some(KeyAction::SwitcherStep {
+                                reverse: mods.shift
+                                    || switcher_shift
+                                    || raw == keysyms::KEY_ISO_Left_Tab,
+                            });
+                            return FilterResult::Intercept(());
+                        }
+                        // The key left of 1 in any layout (` in Latin, ё in Russian)
+                        let latin = keysym_handle
+                            .raw_latin_sym_or_raw_current_sym()
+                            .map(|s| s.raw());
+                        if matches!(latin, Some(keysyms::KEY_grave | keysyms::KEY_asciitilde)) {
+                            st.shell.switcher_keys.insert(keycode);
+                            deferred = Some(KeyAction::CycleAppWindows {
+                                reverse: mods.shift,
+                            });
+                            return FilterResult::Intercept(());
+                        }
+                    }
+
+                    if key_state != KeyState::Pressed {
+                        if st.shell.spotlight_open
+                            || st.shell.launchpad.is_some()
+                            || st.mission_open()
+                        {
+                            return FilterResult::Intercept(());
+                        }
+                        return FilterResult::Forward;
+                    }
+
+                    let sym = keysym_handle.modified_sym();
+                    let latin_sym = keysym_handle
+                        .raw_latin_sym_or_raw_current_sym()
+                        .unwrap_or(sym);
+                    // The visible nested desktop owns the manual-control chord.
+                    if mods.logo
+                        && mods.shift
+                        && !mods.ctrl
+                        && !mods.alt
+                        && matches!(latin_sym.raw(), keysyms::KEY_u | keysyms::KEY_U)
+                        && st
+                            .windows
+                            .iter()
+                            .any(|window| window.activated && window.larvis)
+                    {
+                        return FilterResult::Forward;
+                    }
+                    if let Some(action) = st
+                        .keybindings
+                        .action(crate::shortcuts::Chord::new(mods, latin_sym.raw()))
+                    {
+                        deferred = st.shortcut_action(action);
+                        repeat_candidate = None;
+                        return FilterResult::Intercept(());
+                    }
+                    if mods.logo && !mods.ctrl && !mods.alt {
+                        if let Some(target) =
+                            space_digit_index(keycode.raw(), sym.raw(), Some(latin_sym.raw()))
+                        {
+                            deferred = Some(KeyAction::SpaceJump {
+                                target,
+                                carry: mods.shift,
+                            });
+                            repeat_candidate = None;
+                            return FilterResult::Intercept(());
+                        }
+                    }
+
+                    // Keys for the desktop icons when no window has the keyboard
+                    let shell_idle = st.shell.open_menu.is_none()
+                        && !st.shell.spotlight_open
+                        && st.shell.launchpad.is_none()
+                        && !st.shell.control_center_open
+                        && st.shell.switcher.is_none();
+                    if st.shell.scratch_open
+                        && shell_idle
+                        && !st.mission_open()
+                        && st.shell.ring.is_none()
+                        && mods.logo
+                    {
+                        let dir = match sym.raw() {
+                            keysyms::KEY_Left => Some(crate::tiling::Dir::Left),
+                            keysyms::KEY_Right => Some(crate::tiling::Dir::Right),
+                            keysyms::KEY_Up => Some(crate::tiling::Dir::Up),
+                            keysyms::KEY_Down => Some(crate::tiling::Dir::Down),
+                            _ => None,
+                        };
+                        if let Some(dir) = dir {
+                            if (mods.ctrl || mods.alt) && !mods.shift {
+                                deferred = Some(KeyAction::Tile(dir));
                                 repeat_candidate = None;
                                 return FilterResult::Intercept(());
                             }
-                            crate::shortcuts_guide::KeyOutcome::Ignored => {}
+                            if mods.shift && !mods.ctrl && !mods.alt {
+                                deferred = Some(KeyAction::ScratchSwap(dir));
+                                repeat_candidate = None;
+                                return FilterResult::Intercept(());
+                            }
+                            if !mods.ctrl && !mods.alt && !mods.shift {
+                                deferred = Some(KeyAction::ScratchFocus(dir));
+                                repeat_candidate = None;
+                                return FilterResult::Intercept(());
+                            }
+                        }
+                        if !mods.alt
+                            && !mods.shift
+                            && matches!(latin_sym.raw(), keysyms::KEY_0 | keysyms::KEY_KP_0)
+                        {
+                            deferred = Some(KeyAction::ScratchEqualize);
+                            repeat_candidate = None;
+                            return FilterResult::Intercept(());
+                        }
+                    } else if st.current_space_managed()
+                        && shell_idle
+                        && !st.mission_open()
+                        && st.shell.ring.is_none()
+                        && mods.logo
+                    {
+                        let dir = match sym.raw() {
+                            keysyms::KEY_Left => Some(crate::tiling::Dir::Left),
+                            keysyms::KEY_Right => Some(crate::tiling::Dir::Right),
+                            keysyms::KEY_Up => Some(crate::tiling::Dir::Up),
+                            keysyms::KEY_Down => Some(crate::tiling::Dir::Down),
+                            _ => None,
+                        };
+                        if let Some(dir) = dir {
+                            if (mods.ctrl || mods.alt) && !mods.shift {
+                                deferred = Some(KeyAction::Tile(dir));
+                                repeat_candidate = None;
+                                return FilterResult::Intercept(());
+                            }
+                            if mods.shift && !mods.ctrl && !mods.alt {
+                                deferred = Some(KeyAction::SpaceLayoutSwap(dir));
+                                repeat_candidate = None;
+                                return FilterResult::Intercept(());
+                            }
+                            if !mods.ctrl && !mods.alt && !mods.shift {
+                                deferred = Some(KeyAction::SpaceLayoutFocus(dir));
+                                repeat_candidate = None;
+                                return FilterResult::Intercept(());
+                            }
+                        }
+                        if !mods.alt
+                            && !mods.shift
+                            && matches!(latin_sym.raw(), keysyms::KEY_0 | keysyms::KEY_KP_0)
+                        {
+                            deferred = Some(KeyAction::SpaceLayoutEqualize);
+                            repeat_candidate = None;
+                            return FilterResult::Intercept(());
+                        }
+                        if st.current_space_mode() == crate::space_layout::SpaceMode::Tape
+                            && !mods.ctrl
+                            && !mods.alt
+                            && !mods.shift
+                        {
+                            if matches!(latin_sym.raw(), keysyms::KEY_r | keysyms::KEY_R) {
+                                deferred = Some(KeyAction::SpaceLayoutCycleWidth);
+                                repeat_candidate = None;
+                                return FilterResult::Intercept(());
+                            }
+                            if sym.raw() == keysyms::KEY_Home {
+                                deferred = Some(KeyAction::SpaceLayoutFocusEdge(true));
+                                repeat_candidate = None;
+                                return FilterResult::Intercept(());
+                            }
+                            if sym.raw() == keysyms::KEY_End {
+                                deferred = Some(KeyAction::SpaceLayoutFocusEdge(false));
+                                repeat_candidate = None;
+                                return FilterResult::Intercept(());
+                            }
                         }
                     }
-                    _ => {}
-                }
-            }
+                    if shell_idle && st.desktop_key(latin_sym.raw(), mods.ctrl) {
+                        return FilterResult::Intercept(());
+                    }
+                    if (st.shell.open_menu.is_some() || st.shell.center_open)
+                        && sym.raw() == keysyms::KEY_Escape
+                    {
+                        st.shell.close_menus();
+                        return FilterResult::Intercept(());
+                    }
+                    if st.shell.open_menu == Some(crate::shell::TopMenu::Input) {
+                        let direction = match sym.raw() {
+                            keysyms::KEY_Down => Some(1),
+                            keysyms::KEY_Up => Some(-1),
+                            keysyms::KEY_Return | keysyms::KEY_KP_Enter => Some(0),
+                            _ => None,
+                        };
+                        if let Some(direction) = direction {
+                            if let Some(action) = st.shell.input_menu_key(direction) {
+                                deferred = Some(KeyAction::Shell(action));
+                            }
+                            return FilterResult::Intercept(());
+                        }
+                    }
+                    if matches!(
+                        st.shell.open_menu,
+                        Some(crate::shell::TopMenu::Client(_) | crate::shell::TopMenu::Tray(_))
+                    ) {
+                        let direction = match sym.raw() {
+                            keysyms::KEY_Down => Some(1),
+                            keysyms::KEY_Up => Some(-1),
+                            keysyms::KEY_Right => Some(2),
+                            keysyms::KEY_Left => Some(-2),
+                            keysyms::KEY_Return | keysyms::KEY_KP_Enter => Some(0),
+                            _ => None,
+                        };
+                        if let Some(direction) = direction {
+                            if let Some(action) = st.shell.client_menu_key(direction) {
+                                deferred = Some(KeyAction::Shell(action));
+                            }
+                            return FilterResult::Intercept(());
+                        }
+                    }
 
-            FilterResult::Forward
-        }).is_some();
+                    if mods.logo {
+                        if mods.shift && matches!(latin_sym.raw(), keysyms::KEY_r | keysyms::KEY_R)
+                        {
+                            deferred = Some(KeyAction::Shell(ShellClickAction::HotReloadShell));
+                            return FilterResult::Intercept(());
+                        }
+                        match latin_sym.raw() {
+                            keysyms::KEY_equal | keysyms::KEY_plus | keysyms::KEY_minus => {
+                                deferred =
+                                    Some(KeyAction::Shell(ShellClickAction::CycleHiDpiScale));
+                                return FilterResult::Intercept(());
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    if st.edit_builtin_key(sym, latin_sym, mods.ctrl, mods.shift, &mut deferred) {
+                        return FilterResult::Intercept(());
+                    }
+
+                    if let Some(top_win) = st.windows.iter_mut().rev().find(|w| w.is_visible()) {
+                        match top_win.backend {
+                            WindowBackend::Builtin(BuiltinWindowKind::QuickNotes) => {
+                                match sym.raw() {
+                                    keysyms::KEY_BackSpace => {
+                                        st.notes_buffer.pop();
+                                        top_win.dirty = true;
+                                        return FilterResult::Intercept(());
+                                    }
+                                    keysyms::KEY_Return | keysyms::KEY_KP_Enter => {
+                                        st.notes_buffer.push('\n');
+                                        top_win.dirty = true;
+                                        return FilterResult::Intercept(());
+                                    }
+                                    _ => {
+                                        if let Some(ch) = sym.key_char() {
+                                            if !ch.is_control() {
+                                                st.notes_buffer.push(ch);
+                                                top_win.dirty = true;
+                                                return FilterResult::Intercept(());
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            WindowBackend::Builtin(BuiltinWindowKind::ShortcutsGuide) => {
+                                let ch = top_win.height as f32;
+                                let input_sc = st.keyboard_config.switch().label();
+                                match st.shortcuts_guide.on_key(
+                                    sym,
+                                    latin_sym,
+                                    mods.ctrl,
+                                    mods.shift,
+                                    ch,
+                                    &st.keybindings,
+                                    input_sc,
+                                ) {
+                                    crate::shortcuts_guide::KeyOutcome::Repaint => {
+                                        top_win.dirty = true;
+                                        return FilterResult::Intercept(());
+                                    }
+                                    crate::shortcuts_guide::KeyOutcome::CloseWindow => {
+                                        deferred = Some(KeyAction::CloseTop);
+                                        repeat_candidate = None;
+                                        return FilterResult::Intercept(());
+                                    }
+                                    crate::shortcuts_guide::KeyOutcome::Ignored => {}
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    FilterResult::Forward
+                },
+            )
+            .is_some();
         if intercepted && key_state == KeyState::Released {
             self.clear_forwarded_pressed_key(keycode, serial, time, is_modifier);
         }
@@ -1155,12 +1550,21 @@ impl FeatherCompositor {
         }
 
         if deferred.is_none() {
-            if let Some(candidate) = repeat_candidate { self.arm_key_repeat(candidate); }
+            if let Some(candidate) = repeat_candidate {
+                self.arm_key_repeat(candidate);
+            }
         }
 
         // Любое другое действие (Mission Control, запись экрана, сочетание) закрывает кольцо
         if self.shell.ring.is_some()
-            && deferred.as_ref().is_some_and(|a| !matches!(a, KeyAction::Ring(_) | KeyAction::Audio(_) | KeyAction::Screenshot { shift: false, .. }))
+            && deferred.as_ref().is_some_and(|a| {
+                !matches!(
+                    a,
+                    KeyAction::Ring(_)
+                        | KeyAction::Audio(_)
+                        | KeyAction::Screenshot { shift: false, .. }
+                )
+            })
         {
             self.close_ring();
         }
@@ -1179,10 +1583,12 @@ impl FeatherCompositor {
             Some(KeyAction::Ring(key)) => self.ring_key(key),
             Some(KeyAction::Audio(key)) => {
                 self.handle_audio_key(key);
-                if let Some(candidate) = repeat_candidate { self.arm_key_repeat(candidate); }
+                if let Some(candidate) = repeat_candidate {
+                    self.arm_key_repeat(candidate);
+                }
             }
-            Some(KeyAction::Lock)=>self.lock_session(),
-            Some(KeyAction::Unlock)=>self.lock_submit(),
+            Some(KeyAction::Lock) => self.lock_session(),
+            Some(KeyAction::Unlock) => self.lock_submit(),
             Some(KeyAction::Auth(cmd)) => self.auth_command(cmd),
             Some(KeyAction::SwitcherStep { reverse }) => self.switcher_step(reverse),
             Some(KeyAction::SwitcherCommit) => self.switcher_commit(),
@@ -1199,11 +1605,19 @@ impl FeatherCompositor {
                 let moved = self.space_jump(target, carry);
                 self.show_space_banner(moved);
             }
-            Some(KeyAction::Mission { focus_hover, close_only }) => {
+            Some(KeyAction::Mission {
+                focus_hover,
+                close_only,
+            }) => {
                 if !self.mission_open() {
-                    if !close_only { self.open_mission(); }
+                    if !close_only {
+                        self.open_mission();
+                    }
                 } else {
-                    let hover = self.mission.as_ref().and_then(|m| match m.hover { Some(crate::mission::Hit::Window(id)) if focus_hover => Some(id), _ => None });
+                    let hover = self.mission.as_ref().and_then(|m| match m.hover {
+                        Some(crate::mission::Hit::Window(id)) if focus_hover => Some(id),
+                        _ => None,
+                    });
                     self.close_mission(hover);
                 }
             }
@@ -1211,13 +1625,19 @@ impl FeatherCompositor {
             Some(KeyAction::ScreenRecorder) => self.toggle_screen_recorder(),
             Some(KeyAction::ScreenRecorderStart) => self.trigger_screencast_start(),
             // Any shortcut while selecting (Esc too) ends the selection first
-            Some(KeyAction::Screenshot { .. }) if self.screenshot_select.is_some() => self.cancel_screenshot_selection(),
+            Some(KeyAction::Screenshot { .. }) if self.screenshot_select.is_some() => {
+                self.cancel_screenshot_selection()
+            }
             Some(KeyAction::Screenshot { shift: true, .. }) => self.start_screenshot_selection(),
-            Some(KeyAction::Screenshot { alt: true, .. }) => match self.window_target(|w| w.activated) {
-                Some(target) => self.take_screenshot(target),
-                None => self.take_screenshot(crate::screenshot::Target::Screen),
-            },
-            Some(KeyAction::Screenshot { .. }) => self.take_screenshot(crate::screenshot::Target::Screen),
+            Some(KeyAction::Screenshot { alt: true, .. }) => {
+                match self.window_target(|w| w.activated) {
+                    Some(target) => self.take_screenshot(target),
+                    None => self.take_screenshot(crate::screenshot::Target::Screen),
+                }
+            }
+            Some(KeyAction::Screenshot { .. }) => {
+                self.take_screenshot(crate::screenshot::Target::Screen)
+            }
             Some(KeyAction::SwitcherCancel) => {
                 self.shell.switcher = None;
                 self.consume_held_switcher_modifiers();
@@ -1226,8 +1646,22 @@ impl FeatherCompositor {
             Some(KeyAction::Shell(act)) => self.execute_shell_action(act),
             Some(KeyAction::LarvisDesktop) => self.toggle_larvis_desktop(),
             // Larvis's desktop is not a window of the user: Cmd+W and Cmd+M leave it
-            Some(KeyAction::CloseTop | KeyAction::MinimizeTop) if self.larvis_shown => self.leave_larvis_desktop(),
-            Some(KeyAction::ToggleFullscreenTop | KeyAction::Tile(_) | KeyAction::SpaceModeCycle | KeyAction::SpaceLayoutFocus(_) | KeyAction::SpaceLayoutFocusEdge(_) | KeyAction::SpaceLayoutSwap(_) | KeyAction::SpaceLayoutEqualize | KeyAction::SpaceLayoutCycleWidth | KeyAction::DropShelfToggle | KeyAction::PipToggle | KeyAction::PipGhostToggle) if self.larvis_shown => {}
+            Some(KeyAction::CloseTop | KeyAction::MinimizeTop) if self.larvis_shown => {
+                self.leave_larvis_desktop()
+            }
+            Some(
+                KeyAction::ToggleFullscreenTop
+                | KeyAction::Tile(_)
+                | KeyAction::SpaceModeCycle
+                | KeyAction::SpaceLayoutFocus(_)
+                | KeyAction::SpaceLayoutFocusEdge(_)
+                | KeyAction::SpaceLayoutSwap(_)
+                | KeyAction::SpaceLayoutEqualize
+                | KeyAction::SpaceLayoutCycleWidth
+                | KeyAction::DropShelfToggle
+                | KeyAction::PipToggle
+                | KeyAction::PipGhostToggle,
+            ) if self.larvis_shown => {}
             Some(KeyAction::Tile(dir)) => {
                 self.tile_front_step(dir);
                 if self.shell.scratch_open {
@@ -1286,7 +1720,11 @@ impl FeatherCompositor {
             self.refresh_pointer_focus();
             self.needs_redraw = true;
         }
-        if self.sticky_keys && !is_modifier && key_state == KeyState::Pressed && self.shell.switcher.is_none() {
+        if self.sticky_keys
+            && !is_modifier
+            && key_state == KeyState::Pressed
+            && self.shell.switcher.is_none()
+        {
             self.release_latched_modifiers(time);
         }
         if super_tapped {
@@ -1295,116 +1733,147 @@ impl FeatherCompositor {
         self.sync_modal_keyboard_focus();
     }
 
-    pub(crate) fn edit_builtin_key(&mut self, sym: smithay::input::keyboard::Keysym, latin_sym: smithay::input::keyboard::Keysym,
-        ctrl: bool, shift: bool, deferred: &mut Option<KeyAction>) -> bool {
-            if self.shell.launchpad.is_some() {
-                let registry = &self.app_registry;
-                let lp = self.shell.launchpad.as_mut().unwrap();
-                match sym.raw() {
-                    keysyms::KEY_Escape => self.shell.launchpad = None,
-                    keysyms::KEY_Left | keysyms::KEY_Right if lp.input.is_empty() => {
-                        if sym.raw() == keysyms::KEY_Left {
-                            lp.set_page(lp.page.saturating_sub(1));
-                        } else {
-                            lp.set_page(lp.page + 1);
-                        }
-                    }
-                    keysyms::KEY_Return | keysyms::KEY_KP_Enter => {
-                        if let Some(&app) = lp.apps.first() {
-                            *deferred = Some(KeyAction::Shell(ShellClickAction::LaunchpadLaunch(app)));
-                        }
-                        self.shell.launchpad = None;
-                    }
-                    raw => {
-                        let utf8 = sym.key_char().map(String::from);
-                        let key = if ctrl { latin_sym.raw() } else { raw };
-                        match lp.input.key(key, utf8.as_deref(), ctrl, shift) {
-                            feather_ui::input::Edit::Changed => {
-                                let q = lp.input.text().to_owned();
-                                lp.set_query(registry, q);
-                            }
-                            feather_ui::input::Edit::Moved => lp.mark_search_dirty(),
-                            feather_ui::input::Edit::Ignored => {}
-                        }
+    pub(crate) fn edit_builtin_key(
+        &mut self,
+        sym: smithay::input::keyboard::Keysym,
+        latin_sym: smithay::input::keyboard::Keysym,
+        ctrl: bool,
+        shift: bool,
+        deferred: &mut Option<KeyAction>,
+    ) -> bool {
+        if self.shell.launchpad.is_some() {
+            let registry = &self.app_registry;
+            let lp = self.shell.launchpad.as_mut().unwrap();
+            match sym.raw() {
+                keysyms::KEY_Escape => self.shell.launchpad = None,
+                keysyms::KEY_Left | keysyms::KEY_Right if lp.input.is_empty() => {
+                    if sym.raw() == keysyms::KEY_Left {
+                        lp.set_page(lp.page.saturating_sub(1));
+                    } else {
+                        lp.set_page(lp.page + 1);
                     }
                 }
-                return true;
-            }
-
-            if self.shell.spotlight_open {
-                match sym.raw() {
-                    keysyms::KEY_Escape => {
-                        self.shell.spotlight_open = false;
-                        self.shell.leave_picker();
-                        self.shell.overlay_dirty = true;
-                        self.shell.topbar_dirty = true;
+                keysyms::KEY_Return | keysyms::KEY_KP_Enter => {
+                    if let Some(&app) = lp.apps.first() {
+                        *deferred = Some(KeyAction::Shell(ShellClickAction::LaunchpadLaunch(app)));
                     }
-                    keysyms::KEY_Up | keysyms::KEY_Down | keysyms::KEY_Left | keysyms::KEY_Right
-                        if self.shell.spotlight_mode == crate::shell::SpotlightMode::Emoji =>
-                    {
-                        let last = self.shell.spotlight_hits.len().saturating_sub(1);
-                        let at = self.shell.spotlight_selected.min(last);
-                        let cols = crate::clipboard::EMOJI_COLUMNS;
-                        self.shell.spotlight_selected = match sym.raw() {
-                            keysyms::KEY_Left => at.saturating_sub(1),
-                            keysyms::KEY_Right => (at + 1).min(last),
-                            keysyms::KEY_Up => at.saturating_sub(cols),
-                            _ => (at + cols).min(last),
-                        };
-                        self.shell.overlay_dirty = true;
-                    }
-                    keysyms::KEY_Up => {
-                        self.shell.spotlight_selected = self.shell.spotlight_selected.saturating_sub(1);
-                        self.shell.sync_spotlight_scroll();
-                        self.shell.overlay_dirty = true;
-                    }
-                    keysyms::KEY_Down => {
-                        let count = self.shell.spotlight_hits.len();
-                        if count > 0 {
-                            self.shell.spotlight_selected = (self.shell.spotlight_selected + 1).min(count - 1);
+                    self.shell.launchpad = None;
+                }
+                raw => {
+                    let utf8 = sym.key_char().map(String::from);
+                    let key = if ctrl { latin_sym.raw() } else { raw };
+                    match lp.input.key(key, utf8.as_deref(), ctrl, shift) {
+                        feather_ui::input::Edit::Changed => {
+                            let q = lp.input.text().to_owned();
+                            lp.set_query(registry, q);
                         }
-                        self.shell.sync_spotlight_scroll();
-                        self.shell.overlay_dirty = true;
-                    }
-                    keysyms::KEY_Return => {
-                        let results = &self.shell.spotlight_hits;
-                        let sel = self.shell.spotlight_selected.min(results.len().saturating_sub(1));
-                        if let Some(hit) = results.get(sel) {
-                            *deferred = Some(KeyAction::Shell(hit.action.clone()));
-                        }
-                        self.shell.spotlight_open = false;
-                        self.shell.spotlight_query.clear();
-                        self.shell.leave_picker();
-                        self.shell.overlay_dirty = true;
-                        self.shell.topbar_dirty = true;
-                    }
-                    raw => {
-                        // Field keys: caret, Shift-selection, Ctrl+A, words, Backspace/Delete
-                        let utf8 = sym.key_char().map(String::from);
-                        let key = if ctrl { latin_sym.raw() } else { raw };
-                        let sh = &mut self.shell;
-                        if sh.spotlight_input.text() != sh.spotlight_query {
-                            sh.spotlight_input.set(&sh.spotlight_query);
-                        }
-                        match sh.spotlight_input.key(key, utf8.as_deref(), ctrl, shift) {
-                            feather_ui::input::Edit::Changed => {
-                                sh.spotlight_query = sh.spotlight_input.text().to_owned();
-                                sh.spotlight_selected = 0;
-                                sh.overlay_dirty = true;
-                                self.spotlight_query_changed();
-                            }
-                            feather_ui::input::Edit::Moved => sh.overlay_dirty = true,
-                            feather_ui::input::Edit::Ignored => {}
-                        }
+                        feather_ui::input::Edit::Moved => lp.mark_search_dirty(),
+                        feather_ui::input::Edit::Ignored => {}
                     }
                 }
-                return true;
             }
+            return true;
+        }
 
-            if self.system_settings.editing()&&self.windows.iter().rev().find(|w|w.is_visible()).is_some_and(|w|matches!(w.backend,WindowBackend::Builtin(BuiltinWindowKind::SystemSettings))){
-                if let Some(action)=self.system_settings.edit_key(if ctrl{latin_sym.raw()}else{sym.raw()},sym.key_char(),ctrl,shift){*deferred=Some(KeyAction::Shell(ShellClickAction::SystemSettings(action)));}
-                self.mark_settings_dirty();self.needs_redraw=true;return true;
+        if self.shell.spotlight_open {
+            match sym.raw() {
+                keysyms::KEY_Escape => {
+                    self.shell.spotlight_open = false;
+                    self.shell.leave_picker();
+                    self.shell.overlay_dirty = true;
+                    self.shell.topbar_dirty = true;
+                }
+                keysyms::KEY_Up | keysyms::KEY_Down | keysyms::KEY_Left | keysyms::KEY_Right
+                    if self.shell.spotlight_mode == crate::shell::SpotlightMode::Emoji =>
+                {
+                    let last = self.shell.spotlight_hits.len().saturating_sub(1);
+                    let at = self.shell.spotlight_selected.min(last);
+                    let cols = crate::clipboard::EMOJI_COLUMNS;
+                    self.shell.spotlight_selected = match sym.raw() {
+                        keysyms::KEY_Left => at.saturating_sub(1),
+                        keysyms::KEY_Right => (at + 1).min(last),
+                        keysyms::KEY_Up => at.saturating_sub(cols),
+                        _ => (at + cols).min(last),
+                    };
+                    self.shell.overlay_dirty = true;
+                }
+                keysyms::KEY_Up => {
+                    self.shell.spotlight_selected = self.shell.spotlight_selected.saturating_sub(1);
+                    self.shell.sync_spotlight_scroll();
+                    self.shell.overlay_dirty = true;
+                }
+                keysyms::KEY_Down => {
+                    let count = self.shell.spotlight_hits.len();
+                    if count > 0 {
+                        self.shell.spotlight_selected =
+                            (self.shell.spotlight_selected + 1).min(count - 1);
+                    }
+                    self.shell.sync_spotlight_scroll();
+                    self.shell.overlay_dirty = true;
+                }
+                keysyms::KEY_Return => {
+                    let results = &self.shell.spotlight_hits;
+                    let sel = self
+                        .shell
+                        .spotlight_selected
+                        .min(results.len().saturating_sub(1));
+                    if let Some(hit) = results.get(sel) {
+                        *deferred = Some(KeyAction::Shell(hit.action.clone()));
+                    }
+                    self.shell.spotlight_open = false;
+                    self.shell.spotlight_query.clear();
+                    self.shell.leave_picker();
+                    self.shell.overlay_dirty = true;
+                    self.shell.topbar_dirty = true;
+                }
+                raw => {
+                    // Field keys: caret, Shift-selection, Ctrl+A, words, Backspace/Delete
+                    let utf8 = sym.key_char().map(String::from);
+                    let key = if ctrl { latin_sym.raw() } else { raw };
+                    let sh = &mut self.shell;
+                    if sh.spotlight_input.text() != sh.spotlight_query {
+                        sh.spotlight_input.set(&sh.spotlight_query);
+                    }
+                    match sh.spotlight_input.key(key, utf8.as_deref(), ctrl, shift) {
+                        feather_ui::input::Edit::Changed => {
+                            sh.spotlight_query = sh.spotlight_input.text().to_owned();
+                            sh.spotlight_selected = 0;
+                            sh.overlay_dirty = true;
+                            self.spotlight_query_changed();
+                        }
+                        feather_ui::input::Edit::Moved => sh.overlay_dirty = true,
+                        feather_ui::input::Edit::Ignored => {}
+                    }
+                }
             }
+            return true;
+        }
+
+        if self.system_settings.editing()
+            && self
+                .windows
+                .iter()
+                .rev()
+                .find(|w| w.is_visible())
+                .is_some_and(|w| {
+                    matches!(
+                        w.backend,
+                        WindowBackend::Builtin(BuiltinWindowKind::SystemSettings)
+                    )
+                })
+        {
+            if let Some(action) = self.system_settings.edit_key(
+                if ctrl { latin_sym.raw() } else { sym.raw() },
+                sym.key_char(),
+                ctrl,
+                shift,
+            ) {
+                *deferred = Some(KeyAction::Shell(ShellClickAction::SystemSettings(action)));
+            }
+            self.mark_settings_dirty();
+            self.needs_redraw = true;
+            return true;
+        }
         false
     }
 
@@ -1421,11 +1890,16 @@ impl FeatherCompositor {
         self.shell.close_menus();
         self.shell.open_switcher(items, reverse);
         self.refresh_focus();
-        let opened_at=self.shell.switcher.as_ref().unwrap().opened_at;
+        let opened_at = self.shell.switcher.as_ref().unwrap().opened_at;
         let _ = self.loop_handle.insert_source(
             smithay::reexports::calloop::timer::Timer::from_duration(SWITCHER_SHOW_DELAY),
             move |_, _, state| {
-                if let Some(sw) = state.shell.switcher.as_mut().filter(|sw|sw.opened_at==opened_at) {
+                if let Some(sw) = state
+                    .shell
+                    .switcher
+                    .as_mut()
+                    .filter(|sw| sw.opened_at == opened_at)
+                {
                     sw.visible = true;
                     state.shell.switcher_dirty = true;
                     state.needs_redraw = true;
@@ -1453,7 +1927,11 @@ impl FeatherCompositor {
             self.needs_redraw = true;
             if let Some(key) = target {
                 if let Some(id) = selected_id {
-                    if let Some(w) = self.windows.iter_mut().find(|w| w.mapped && w.id == id && w.minimized) {
+                    if let Some(w) = self
+                        .windows
+                        .iter_mut()
+                        .find(|w| w.mapped && w.id == id && w.minimized)
+                    {
                         w.minimized = false;
                         w.auto_minimized = false;
                         w.space = self.spaces.current;
@@ -1471,14 +1949,23 @@ impl FeatherCompositor {
     /// Like macOS Cmd+`: forward raises the app's bottom-most window, so repeating it
     /// walks through all of them; Shift sends the front one behind its siblings.
     fn cycle_app_windows(&mut self, reverse: bool) {
-        let Some(top) = self.windows.iter().rposition(|w| w.is_visible()) else { return };
+        let Some(top) = self.windows.iter().rposition(|w| w.is_visible()) else {
+            return;
+        };
         let key = self.app_key(&self.windows[top]);
-        let same: Vec<bool> = self.windows.iter().map(|w| w.is_visible() && self.app_key(w) == key).collect();
+        let same: Vec<bool> = self
+            .windows
+            .iter()
+            .map(|w| w.is_visible() && self.app_key(w) == key)
+            .collect();
         let mut order: Vec<usize> = (0..self.windows.len()).collect();
         if !cycle_stack(&mut order, |i| same[*i], reverse) {
             return;
         }
-        let mut old: Vec<Option<crate::window::ManagedWindow>> = std::mem::take(&mut self.windows).into_iter().map(Some).collect();
+        let mut old: Vec<Option<crate::window::ManagedWindow>> = std::mem::take(&mut self.windows)
+            .into_iter()
+            .map(Some)
+            .collect();
         self.windows = order.into_iter().filter_map(|i| old[i].take()).collect();
         self.consume_held_switcher_modifiers();
         self.unfocus_desktop();
@@ -1503,14 +1990,20 @@ impl FeatherCompositor {
             crate::theme::DockEdge::Right => w - x,
         };
         let depth = (crate::theme::dock_icon() * 1.5) as f64 + 40.0;
-        let busy = self.shell.dock_menu.is_some() || self.icon_drag.as_ref().is_some_and(|d| d.active) && dist < depth;
-        let hidden = if self.shell.dock_hidden { dist > 2.0 } else { !busy && dist > depth };
+        let busy = self.shell.dock_menu.is_some()
+            || self.icon_drag.as_ref().is_some_and(|d| d.active) && dist < depth;
+        let hidden = if self.shell.dock_hidden {
+            dist > 2.0
+        } else {
+            !busy && dist > depth
+        };
         if hidden != self.shell.dock_hidden {
             self.shell.dock_hidden = hidden;
             self.animations.set_dock_hidden(hidden);
             let topbar_shown = self.topbar_interactive();
             let dock_shown = self.dock_interactive();
-            self.shell.update_pointer_hover_visible(x, y, topbar_shown, dock_shown);
+            self.shell
+                .update_pointer_hover_visible(x, y, topbar_shown, dock_shown);
             self.needs_redraw = true;
         }
     }
@@ -1563,7 +2056,11 @@ impl FeatherCompositor {
         self.pointer_capture_suspended = false;
         let time = self.start_time.elapsed().as_millis() as u32;
         self.needs_redraw = true;
-        let state = if pressed { ButtonState::Pressed } else { ButtonState::Released };
+        let state = if pressed {
+            ButtonState::Pressed
+        } else {
+            ButtonState::Released
+        };
         if pressed {
             self.pressed_buttons.push(button);
         }
@@ -1624,12 +2121,27 @@ impl FeatherCompositor {
         }
         self.pointer_location = pos;
         if self.lock.active {
-            if !self.lock.external() && self.lock.motion(pos.x, pos.y, (self.shell.screen_w, self.shell.screen_h)) {
+            if !self.lock.external()
+                && self
+                    .lock
+                    .motion(pos.x, pos.y, (self.shell.screen_w, self.shell.screen_h))
+            {
                 self.needs_redraw = true;
             }
             self.refresh_focus();
-            let under=self.surface_under_pointer(pos.x,pos.y);let pointer=self.pointer.clone();
-            pointer.motion(self,under,&MotionEvent{location:pos,serial:SERIAL_COUNTER.next_serial(),time});pointer.frame(self);return true;
+            let under = self.surface_under_pointer(pos.x, pos.y);
+            let pointer = self.pointer.clone();
+            pointer.motion(
+                self,
+                under,
+                &MotionEvent {
+                    location: pos,
+                    serial: SERIAL_COUNTER.next_serial(),
+                    time,
+                },
+            );
+            pointer.frame(self);
+            return true;
         }
         if self.drop_shelf_motion() {
             return false;
@@ -1645,16 +2157,25 @@ impl FeatherCompositor {
             self.pointer_focus_dirty = true;
             if self.pointer.is_grabbed() {
                 let pointer = self.pointer.clone();
-                pointer.motion(self, None, &MotionEvent { location: pos, serial: SERIAL_COUNTER.next_serial(), time });
+                pointer.motion(
+                    self,
+                    None,
+                    &MotionEvent {
+                        location: pos,
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time,
+                    },
+                );
                 pointer.frame(self);
                 return true;
             }
             return false;
         }
 
-        if self.shell.switcher.as_ref().is_some_and(|s|s.visible){
+        if self.shell.switcher.as_ref().is_some_and(|s| s.visible) {
             self.set_compositor_cursor(CursorIcon::Default);
-            self.pointer_focus_dirty=true;return false;
+            self.pointer_focus_dirty = true;
+            return false;
         }
         if self.shell.ring.is_some() {
             self.ring_motion();
@@ -1685,12 +2206,14 @@ impl FeatherCompositor {
             // The slider follows the pointer: a frame for every move
             self.needs_redraw = true;
             if let Some(v) = self.shell.cc.brightness_drag() {
-                if let Some(b) = &self.brightness { b.set(v); }
+                if let Some(b) = &self.brightness {
+                    b.set(v);
+                }
             }
             if let Some(action) = self.shell.cc.live_volume() {
                 self.execute_shell_action(action);
             }
-            self.shell.overlay_dirty=true;
+            self.shell.overlay_dirty = true;
             return false;
         }
 
@@ -1705,9 +2228,10 @@ impl FeatherCompositor {
             }
         }
         self.dock_autohide_motion(pos.x, pos.y);
-        let fullscreen_top_id = crate::render::top_window_on(&self.windows, self.primary_monitor_rect())
-            .filter(|w| w.fullscreen)
-            .map(|w| w.id);
+        let fullscreen_top_id =
+            crate::render::top_window_on(&self.windows, self.primary_monitor_rect())
+                .filter(|w| w.fullscreen)
+                .map(|w| w.id);
         // Not while a button is held, a game captures the pointer, or a fullscreen window covers the screen
         if self.pressed_buttons.is_empty()
             && self.active_constraint.is_none()
@@ -1723,7 +2247,8 @@ impl FeatherCompositor {
         let topbar_shown = self.topbar_interactive();
         let dock_shown = self.dock_interactive();
         if topbar_shown || dock_shown || self.shell.has_visible_overlay() {
-            self.shell.update_pointer_hover_visible(pos.x, pos.y, topbar_shown, dock_shown);
+            self.shell
+                .update_pointer_hover_visible(pos.x, pos.y, topbar_shown, dock_shown);
             if self.shell.topbar_dirty || self.shell.overlay_dirty || self.shell.dock_dirty {
                 self.needs_redraw = true;
             }
@@ -1732,7 +2257,8 @@ impl FeatherCompositor {
         for win in &mut self.windows {
             if win.is_visible() {
                 let was = win.dirty;
-                let covered_by_fullscreen = fullscreen_top_id.is_some_and(|id| !win.pip && win.id != id);
+                let covered_by_fullscreen =
+                    fullscreen_top_id.is_some_and(|id| !win.pip && win.id != id);
                 if covered_by_fullscreen || (win.pip && win.pip_ghost && !super_held) {
                     win.update_hover(-1e6, -1e6);
                 } else {
@@ -1745,7 +2271,10 @@ impl FeatherCompositor {
         }
         self.green_button_motion(pos.x, pos.y);
         self.settings_pointer_moved(pos.x, pos.y);
-        if self.auth.motion((pos.x, pos.y), (self.shell.screen_w, self.shell.screen_h)) {
+        if self
+            .auth
+            .motion((pos.x, pos.y), (self.shell.screen_w, self.shell.screen_h))
+        {
             self.needs_redraw = true;
         }
 
@@ -1786,7 +2315,9 @@ impl FeatherCompositor {
                 let dy = (pos.y - start_cursor.1).round() as i32;
                 // A maximized or tiled window lets go only once it is really dragged: a click
                 // on its titlebar and the first half of a double click must not resize it
-                if let Some(i) = self.windows.iter().position(|w| w.id == win_id && (w.maximized || w.tiled.is_some()) && !w.fullscreen) {
+                if let Some(i) = self.windows.iter().position(|w| {
+                    w.id == win_id && (w.maximized || w.tiled.is_some()) && !w.fullscreen
+                }) {
                     if dx.abs().max(dy.abs()) < crate::tiling::DETACH_DISTANCE {
                         return;
                     }
@@ -1798,7 +2329,11 @@ impl FeatherCompositor {
                     if win.tiled.is_some() {
                         win.untile_under((pos.x, pos.y), r);
                     }
-                    self.active_drag = Some(DragOperation::MoveWindow { win_id, start_cursor: (pos.x, pos.y), start_pos: (win.x, win.y) });
+                    self.active_drag = Some(DragOperation::MoveWindow {
+                        win_id,
+                        start_cursor: (pos.x, pos.y),
+                        start_pos: (win.x, win.y),
+                    });
                     self.tile_drag_motion(win_id, pos.x, pos.y);
                     self.needs_redraw = true;
                     return;
@@ -1813,7 +2348,11 @@ impl FeatherCompositor {
                     let top = if win.space == crate::scratch::SCRATCH_SPACE {
                         r.y
                     } else {
-                        r.y + if r.x == 0 && r.y == 0 { TOP_BAR_HEIGHT } else { 0 }
+                        r.y + if r.x == 0 && r.y == 0 {
+                            TOP_BAR_HEIGHT
+                        } else {
+                            0
+                        }
                     };
                     let nx = start_pos.0 + dx;
                     let ny = (start_pos.1 + dy).max(top);
@@ -1838,8 +2377,16 @@ impl FeatherCompositor {
                 if self.space_layout_resize_drag(win_id, dx, dy, edges) {
                     return;
                 }
-                let r=self.monitor_at(pos.x,pos.y);let top=r.y+if r.x==0&&r.y==0{TOP_BAR_HEIGHT}else{0};
-                let Some(win) = self.windows.iter_mut().find(|w| w.id == win_id) else { return };
+                let r = self.monitor_at(pos.x, pos.y);
+                let top = r.y
+                    + if r.x == 0 && r.y == 0 {
+                        TOP_BAR_HEIGHT
+                    } else {
+                        0
+                    };
+                let Some(win) = self.windows.iter_mut().find(|w| w.id == win_id) else {
+                    return;
+                };
                 let (min, max) = win.size_limits();
                 let w = resized_extent(w0, dx, edges.left, edges.right, min.0, max.0);
                 let mut h = resized_extent(h0, dy, edges.top, edges.bottom, min.1, max.1);
@@ -1877,7 +2424,9 @@ impl FeatherCompositor {
     /// Emulates popup grabs: a click outside of a window's popups closes them
     fn dismiss_popups_except(&mut self, keep_for: Option<&WlSurface>) {
         for win in &self.windows {
-            let Some(surface) = win.wl_surface() else { continue };
+            let Some(surface) = win.wl_surface() else {
+                continue;
+            };
             if Some(surface) == keep_for {
                 continue;
             }
@@ -1938,10 +2487,17 @@ impl FeatherCompositor {
         self.cancel_key_repeat();
         self.cancel_green_hover();
         let mut from_mission_dock = false;
-        if self.mission_open() && !self.lock.active && !(btn_state == ButtonState::Released && self.pointer.is_grabbed()) {
+        if self.mission_open()
+            && !self.lock.active
+            && !(btn_state == ButtonState::Released && self.pointer.is_grabbed())
+        {
             let (x, y) = (self.pointer_location.x, self.pointer_location.y);
-            if self.drop_shelf.contains(x, y, (self.shell.screen_w, self.shell.screen_h))
-                || (btn_state == ButtonState::Released && button == BTN_LEFT && self.drop_shelf_release())
+            if self
+                .drop_shelf
+                .contains(x, y, (self.shell.screen_w, self.shell.screen_h))
+                || (btn_state == ButtonState::Released
+                    && button == BTN_LEFT
+                    && self.drop_shelf_release())
             {
                 if btn_state == ButtonState::Pressed {
                     if !self.pressed_buttons.contains(&button) {
@@ -1969,21 +2525,42 @@ impl FeatherCompositor {
         }
         if self.lock.active {
             if self.lock.external() {
-                if btn_state==ButtonState::Pressed {if !self.pressed_buttons.contains(&button){self.pressed_buttons.push(button);}}
-                else {self.pressed_buttons.retain(|held|*held!=button);}
-                let pointer=self.pointer.clone();
-                pointer.button(self,&ButtonEvent{button,state:btn_state,serial:SERIAL_COUNTER.next_serial(),time});pointer.frame(self);
-            } else if button==BTN_LEFT && btn_state==ButtonState::Pressed {
-                let (x,y)=(self.pointer_location.x,self.pointer_location.y);
-                let act=self.lock.click_action(&mut self.fonts,x,y,(self.shell.screen_w,self.shell.screen_h),self.keyboard.modifier_state().shift);
-                self.needs_redraw=true;
+                if btn_state == ButtonState::Pressed {
+                    if !self.pressed_buttons.contains(&button) {
+                        self.pressed_buttons.push(button);
+                    }
+                } else {
+                    self.pressed_buttons.retain(|held| *held != button);
+                }
+                let pointer = self.pointer.clone();
+                pointer.button(
+                    self,
+                    &ButtonEvent {
+                        button,
+                        state: btn_state,
+                        serial: SERIAL_COUNTER.next_serial(),
+                        time,
+                    },
+                );
+                pointer.frame(self);
+            } else if button == BTN_LEFT && btn_state == ButtonState::Pressed {
+                let (x, y) = (self.pointer_location.x, self.pointer_location.y);
+                let act = self.lock.click_action(
+                    &mut self.fonts,
+                    x,
+                    y,
+                    (self.shell.screen_w, self.shell.screen_h),
+                    self.keyboard.modifier_state().shift,
+                );
+                self.needs_redraw = true;
                 self.handle_lock_click_action(act);
             }
             return;
         }
 
         // A release of a press that started before the selection still belongs to the client
-        let earlier_press = btn_state == ButtonState::Released && self.pressed_buttons.contains(&button);
+        let earlier_press =
+            btn_state == ButtonState::Released && self.pressed_buttons.contains(&button);
         if !earlier_press
             && (self.screencast_button(button == BTN_LEFT, btn_state == ButtonState::Pressed)
                 || self.screenshot_button(button == BTN_LEFT, btn_state == ButtonState::Pressed))
@@ -2026,7 +2603,10 @@ impl FeatherCompositor {
         // Modal password dialog: every press is swallowed; its release is consumed below.
         if btn_state == ButtonState::Pressed && self.auth.is_open() {
             if button == BTN_LEFT {
-                if let Some(cmd) = self.auth.click((pos.x, pos.y), (self.shell.screen_w, self.shell.screen_h)) {
+                if let Some(cmd) = self
+                    .auth
+                    .click((pos.x, pos.y), (self.shell.screen_w, self.shell.screen_h))
+                {
                     self.auth_command(cmd);
                 }
             }
@@ -2035,22 +2615,32 @@ impl FeatherCompositor {
             return;
         }
         if btn_state == ButtonState::Released {
-            if button==BTN_LEFT {
-                if let Some(action) = self.system_settings.audio_release() { self.apply_system_setting(action); }
+            if button == BTN_LEFT {
+                if let Some(action) = self.system_settings.audio_release() {
+                    self.apply_system_setting(action);
+                }
                 if self.system_settings.typing_volume_release().is_some() {
                     self.save_settings();
                     if self.keyboard_config.typing_volume > 0 {
-                        self.typing_sound.preview(self.keyboard_config.typing_profile, self.keyboard_config.typing_volume);
+                        self.typing_sound.preview(
+                            self.keyboard_config.typing_profile,
+                            self.keyboard_config.typing_volume,
+                        );
                     }
                 }
-                if let Some(action)=self.shell.cc.release() {self.shell.overlay_dirty=true;self.execute_shell_action(action);}
+                if let Some(action) = self.shell.cc.release() {
+                    self.shell.overlay_dirty = true;
+                    self.execute_shell_action(action);
+                }
                 self.desktop_release();
                 let _ = self.drop_shelf_release();
             }
             self.pressed_buttons.retain(|&b| b != button);
             let drag = self.active_drag.take();
             if let Some(DragOperation::ResizeWindow { win_id, .. }) = drag {
-                if let Some(win) = self.windows.iter().find(|w| w.id == win_id) { win.set_resizing(false); }
+                if let Some(win) = self.windows.iter().find(|w| w.id == win_id) {
+                    win.set_resizing(false);
+                }
                 self.scratch_end_resize();
                 self.space_layout_end_resize();
             }
@@ -2100,18 +2690,23 @@ impl FeatherCompositor {
             self.pressed_buttons.push(button);
         }
         self.user_interacted = true;
-        if self.shell.switcher.as_ref().is_some_and(|s|s.visible){
+        if self.shell.switcher.as_ref().is_some_and(|s| s.visible) {
             self.consumed_buttons.push(button);
-            if button==BTN_LEFT {
-                if let Some(index)=self.shell.switcher_hit(pos.x,pos.y){
-                    self.shell.switcher.as_mut().unwrap().selected=index;
-                    self.switcher_commit();return;
+            if button == BTN_LEFT {
+                if let Some(index) = self.shell.switcher_hit(pos.x, pos.y) {
+                    self.shell.switcher.as_mut().unwrap().selected = index;
+                    self.switcher_commit();
+                    return;
                 }
             }
-            self.shell.switcher=None;self.consume_held_switcher_modifiers();self.refresh_focus();return;
+            self.shell.switcher = None;
+            self.consume_held_switcher_modifiers();
+            self.refresh_focus();
+            return;
         }
-        if button!=BTN_LEFT && self.shell.control_center_open {
-            self.consumed_buttons.push(button); return;
+        if button != BTN_LEFT && self.shell.control_center_open {
+            self.consumed_buttons.push(button);
+            return;
         }
         self.sync_pointer_constraint();
         if self.pointer_locked() {
@@ -2132,14 +2727,23 @@ impl FeatherCompositor {
         let topbar_shown = self.topbar_interactive();
         let dock_shown = self.dock_interactive() || from_mission_dock;
         if topbar_shown {
-            if let Some((item,_))=self.shell.tray_hit(pos.x,pos.y).map(|(i,r)|(i.clone(),r)) {
-                let action=match button {
-                    BTN_LEFT if !item.menu_only=>crate::tray::Action::Activate,
-                    0x112=>crate::tray::Action::Secondary,
-                    _=>crate::tray::Action::Context,
+            if let Some((item, _)) = self
+                .shell
+                .tray_hit(pos.x, pos.y)
+                .map(|(i, r)| (i.clone(), r))
+            {
+                let action = match button {
+                    BTN_LEFT if !item.menu_only => crate::tray::Action::Activate,
+                    0x112 => crate::tray::Action::Secondary,
+                    _ => crate::tray::Action::Context,
                 };
                 self.consumed_buttons.push(button);
-                self.execute_shell_action(ShellClickAction::Tray{key:item.key,action,x:pos.x as i32,y:pos.y as i32});
+                self.execute_shell_action(ShellClickAction::Tray {
+                    key: item.key,
+                    action,
+                    x: pos.x as i32,
+                    y: pos.y as i32,
+                });
                 return;
             }
         }
@@ -2168,10 +2772,16 @@ impl FeatherCompositor {
         // Launchpad covers the desktop; the menu bar and the Dock stay usable above it
         // Launchpad hides the menu bar; only the Dock stays usable above it
         let over_chrome = (dock_shown && self.shell.dock_target_at(pos.x, pos.y).is_some())
-            || self.drop_shelf.contains(pos.x, pos.y, (self.shell.screen_w, self.shell.screen_h));
+            || self
+                .drop_shelf
+                .contains(pos.x, pos.y, (self.shell.screen_w, self.shell.screen_h));
         if self.shell.launchpad.is_some() && !over_chrome && self.shell.dock_menu.is_none() {
             self.consumed_buttons.push(button);
-            let hit = self.shell.launchpad.as_ref().map(|l| l.hit(pos.x as f32, pos.y as f32));
+            let hit = self
+                .shell
+                .launchpad
+                .as_ref()
+                .map(|l| l.hit(pos.x as f32, pos.y as f32));
             match hit {
                 Some(LaunchpadHit::App(app)) if button == BTN_LEFT => {
                     let entry = &self.app_registry.apps[app];
@@ -2199,14 +2809,20 @@ impl FeatherCompositor {
             return;
         }
 
-        if button == BTN_LEFT && self.shell.control_center_open && self.shell.cc.page == crate::control_panel::Page::Password {
-            let panel = self.shell.control_panel_rect();
-            self.shell.cc.click_password(panel, pos.x as f32, pos.y as f32, &mut self.fonts, self.keyboard.modifier_state().shift);
-        }
-        if topbar_shown
-            && button == BTN_RIGHT
-            && self.shell.topbar_pip_hit(pos.x, pos.y)
+        if button == BTN_LEFT
+            && self.shell.control_center_open
+            && self.shell.cc.page == crate::control_panel::Page::Password
         {
+            let panel = self.shell.control_panel_rect();
+            self.shell.cc.click_password(
+                panel,
+                pos.x as f32,
+                pos.y as f32,
+                &mut self.fonts,
+                self.keyboard.modifier_state().shift,
+            );
+        }
+        if topbar_shown && button == BTN_RIGHT && self.shell.topbar_pip_hit(pos.x, pos.y) {
             self.consumed_buttons.push(button);
             self.pointer_focus_dirty = true;
             self.shell.close_menus();
@@ -2218,10 +2834,13 @@ impl FeatherCompositor {
             || self.shell.has_open_panel()
             || !self.shell.toasts.is_empty()
         {
-            if let Some(action) = self
-                .shell
-                .handle_pointer_click_visible(pos.x, pos.y, &self.app_registry, topbar_shown, dock_shown)
-            {
+            if let Some(action) = self.shell.handle_pointer_click_visible(
+                pos.x,
+                pos.y,
+                &self.app_registry,
+                topbar_shown,
+                dock_shown,
+            ) {
                 self.consumed_buttons.push(button);
                 self.pointer_focus_dirty = true;
                 self.dismiss_popups_except(None);
@@ -2291,14 +2910,19 @@ impl FeatherCompositor {
         let pre_resize_edges = self.windows[idx].resize_edges_at(pos.x, pos.y);
         let win = self.windows.remove(idx);
         if pre_resize_edges.is_some() && win.managed_layout {
-            self.space_layouts.hold_focus_on_resize_click(win.space, win.id);
+            self.space_layouts
+                .hold_focus_on_resize_click(win.space, win.id);
         }
         self.windows.push(win);
-        if self.collect_child_dialog_ids(clicked_id).into_iter().any(|cid| {
-            self.windows
-                .iter()
-                .any(|w| w.id == cid && w.minimized && (w.modal || w.auto_minimized))
-        }) {
+        if self
+            .collect_child_dialog_ids(clicked_id)
+            .into_iter()
+            .any(|cid| {
+                self.windows
+                    .iter()
+                    .any(|w| w.id == cid && w.minimized && (w.modal || w.auto_minimized))
+            })
+        {
             self.restore_minimized_child_dialogs(clicked_id);
         }
         self.refresh_focus();
@@ -2314,7 +2938,7 @@ impl FeatherCompositor {
         let super_held = self.keyboard.modifier_state().logo;
         let mut consumed = true;
         let mut builtin_action: Option<ShellClickAction> = None;
-        let r=self.window_monitor(idx);
+        let r = self.window_monitor(idx);
 
         if super_held && button == BTN_LEFT && !self.windows[idx].fullscreen {
             self.start_move(idx);
@@ -2330,7 +2954,9 @@ impl FeatherCompositor {
             } else {
                 self.start_resize(idx, Edges::BOTTOM_RIGHT, false);
             }
-        } else if let Some(edges) = pre_resize_edges.or_else(|| self.windows[idx].resize_edges_at(pos.x, pos.y)) {
+        } else if let Some(edges) =
+            pre_resize_edges.or_else(|| self.windows[idx].resize_edges_at(pos.x, pos.y))
+        {
             self.start_resize(idx, edges, true);
         } else if let Some(btn) = self.windows[idx].hit_test_traffic(pos.x, pos.y) {
             match btn {
@@ -2367,9 +2993,9 @@ impl FeatherCompositor {
         } else if self.windows[idx].in_titlebar(pos.x, pos.y) && button == BTN_LEFT {
             let win_id = self.windows[idx].id;
             let now = Instant::now();
-            let is_double = self
-                .last_titlebar_click
-                .is_some_and(|(t, id)| id == win_id && now.duration_since(t).as_millis() < DOUBLE_CLICK_MS);
+            let is_double = self.last_titlebar_click.is_some_and(|(t, id)| {
+                id == win_id && now.duration_since(t).as_millis() < DOUBLE_CLICK_MS
+            });
             if is_double {
                 self.last_titlebar_click = None;
                 if self.windows[idx].pip {
@@ -2402,7 +3028,9 @@ impl FeatherCompositor {
                 }
                 BuiltinWindowKind::SystemSettings => {
                     let (width, height) = (win.width as f32, win.height as f32);
-                    let action = self.system_settings.hit(lx, ly, width, height, &self.settings_context());
+                    let action =
+                        self.system_settings
+                            .hit(lx, ly, width, height, &self.settings_context());
                     if let Some(action) = &action {
                         self.settings_control_press(action, lx, ly, width, height);
                     }
@@ -2418,7 +3046,8 @@ impl FeatherCompositor {
                 BuiltinWindowKind::ShortcutsGuide => {
                     let cw = win.width as f32;
                     let shift = self.keyboard.modifier_state().shift;
-                    if let Some(hit) = self.shortcuts_guide.hit(&mut self.fonts, lx, ly, cw, shift) {
+                    if let Some(hit) = self.shortcuts_guide.hit(&mut self.fonts, lx, ly, cw, shift)
+                    {
                         use crate::shortcuts_guide::HitAction as HA;
                         match hit {
                             HA::SelectCategory(cat) => {
@@ -2433,7 +3062,11 @@ impl FeatherCompositor {
                                 self.windows[idx].dirty = true;
                                 self.needs_redraw = true;
                             }
-                            HA::FocusSearch { rel_x, width, shift } => {
+                            HA::FocusSearch {
+                                rel_x,
+                                width,
+                                shift,
+                            } => {
                                 self.shortcuts_guide.input.click(
                                     &mut self.fonts,
                                     rel_x,
@@ -2585,7 +3218,9 @@ impl FeatherCompositor {
         self.typing_sound.clear_held();
         let _ = self.drop_shelf_release();
         if let Some(DragOperation::ResizeWindow { win_id, .. }) = self.active_drag.take() {
-            if let Some(win) = self.windows.iter().find(|w| w.id == win_id) { win.set_resizing(false); }
+            if let Some(win) = self.windows.iter().find(|w| w.id == win_id) {
+                win.set_resizing(false);
+            }
         }
         self.shell.tile_preview.clear();
         self.cancel_green_hover();
@@ -2599,16 +3234,18 @@ impl FeatherCompositor {
 
         let keyboard = self.keyboard.clone();
         for key in keyboard.pressed_keys() {
-            let consumed=self.shell.switcher_keys.remove(&key);
+            let consumed = self.shell.switcher_keys.remove(&key);
             let serial = SERIAL_COUNTER.next_serial();
-            if keyboard.input::<(), _>(
-                self,
-                key,
-                KeyState::Released,
-                serial,
-                time,
-                |_, _, _| if consumed {FilterResult::Intercept(())} else {FilterResult::Forward},
-            ).is_some() {
+            if keyboard
+                .input::<(), _>(self, key, KeyState::Released, serial, time, |_, _, _| {
+                    if consumed {
+                        FilterResult::Intercept(())
+                    } else {
+                        FilterResult::Forward
+                    }
+                })
+                .is_some()
+            {
                 self.clear_forwarded_pressed_key(key, serial, time, Self::is_modifier_keycode(key));
             }
         }
@@ -2629,7 +3266,9 @@ impl FeatherCompositor {
     fn on_pointer_axis<B: InputBackend>(&mut self, event: B::PointerAxisEvent) {
         self.super_tap.spoil();
         if self.lock.active {
-            if self.lock.external(){self.forward_pointer_axis::<B>(event);}
+            if self.lock.external() {
+                self.forward_pointer_axis::<B>(event);
+            }
             return;
         }
         if self.shell.ring.is_some() {
@@ -2641,23 +3280,51 @@ impl FeatherCompositor {
             return;
         }
         if self.topbar_interactive() {
-            if let Some(key)=self.shell.tray_hit(self.pointer_location.x,self.pointer_location.y).map(|(i,_)|i.key.clone()) {
-                for (axis,horizontal) in [(Axis::Vertical,false),(Axis::Horizontal,true)] {
-                    let delta=event.amount_v120(axis).unwrap_or_else(||event.amount(axis).unwrap_or(0.0)*8.0).round() as i32;
-                    if delta!=0 {self.execute_shell_action(ShellClickAction::Tray{key:key.clone(),action:crate::tray::Action::Scroll(-delta,horizontal),x:self.pointer_location.x as i32,y:self.pointer_location.y as i32});}
+            if let Some(key) = self
+                .shell
+                .tray_hit(self.pointer_location.x, self.pointer_location.y)
+                .map(|(i, _)| i.key.clone())
+            {
+                for (axis, horizontal) in [(Axis::Vertical, false), (Axis::Horizontal, true)] {
+                    let delta = event
+                        .amount_v120(axis)
+                        .unwrap_or_else(|| event.amount(axis).unwrap_or(0.0) * 8.0)
+                        .round() as i32;
+                    if delta != 0 {
+                        self.execute_shell_action(ShellClickAction::Tray {
+                            key: key.clone(),
+                            action: crate::tray::Action::Scroll(-delta, horizontal),
+                            x: self.pointer_location.x as i32,
+                            y: self.pointer_location.y as i32,
+                        });
+                    }
                 }
                 return;
             }
         }
-        let menu_delta = event.amount(Axis::Vertical).unwrap_or_else(|| event.amount_v120(Axis::Vertical).unwrap_or(0.0));
-        if self.shell.control_center_open && self.shell.cc.page!=crate::control_panel::Page::Main {
-            self.shell.cc.scroll(menu_delta); self.shell.overlay_dirty=true; self.needs_redraw=true; return;
+        let menu_delta = event
+            .amount(Axis::Vertical)
+            .unwrap_or_else(|| event.amount_v120(Axis::Vertical).unwrap_or(0.0));
+        if self.shell.control_center_open && self.shell.cc.page != crate::control_panel::Page::Main
+        {
+            self.shell.cc.scroll(menu_delta);
+            self.shell.overlay_dirty = true;
+            self.needs_redraw = true;
+            return;
         }
-        if self.shell.scroll_center(self.pointer_location.x as f32, self.pointer_location.y as f32, menu_delta) {
+        if self.shell.scroll_center(
+            self.pointer_location.x as f32,
+            self.pointer_location.y as f32,
+            menu_delta,
+        ) {
             self.needs_redraw |= self.shell.overlay_dirty;
             return;
         }
-        if self.shell.scroll_client_menu(self.pointer_location.x as f32, self.pointer_location.y as f32, menu_delta) {
+        if self.shell.scroll_client_menu(
+            self.pointer_location.x as f32,
+            self.pointer_location.y as f32,
+            menu_delta,
+        ) {
             self.needs_redraw |= self.shell.overlay_dirty;
             return;
         }
@@ -2683,7 +3350,10 @@ impl FeatherCompositor {
                 _ => {
                     let v = event.amount(Axis::Vertical).unwrap_or(0.0);
                     let h = event.amount(Axis::Horizontal).unwrap_or(0.0);
-                    (if h.abs() > v.abs() { h } else { v }, event.source() == AxisSource::Wheel)
+                    (
+                        if h.abs() > v.abs() { h } else { v },
+                        event.source() == AxisSource::Wheel,
+                    )
                 }
             };
             if delta != 0.0 && lp.scroll(delta, discrete) {
@@ -2714,27 +3384,33 @@ impl FeatherCompositor {
             }
         }
         let hit_builtin = crate::render::scene_windows_front_to_back(&self.windows)
-            .find(|w| w.is_visible() && !self.pip_is_ghosted(w) && w.contains_point(self.pointer_location.x, self.pointer_location.y))
+            .find(|w| {
+                w.is_visible()
+                    && !self.pip_is_ghosted(w)
+                    && w.contains_point(self.pointer_location.x, self.pointer_location.y)
+            })
             .and_then(|w| match w.backend {
-                WindowBackend::Builtin(kind @ (BuiltinWindowKind::SystemSettings | BuiltinWindowKind::ShortcutsGuide)) => {
-                    Some((w.id, kind, w.width as f32, w.height as f32))
-                }
+                WindowBackend::Builtin(
+                    kind @ (BuiltinWindowKind::SystemSettings | BuiltinWindowKind::ShortcutsGuide),
+                ) => Some((w.id, kind, w.width as f32, w.height as f32)),
                 _ => None,
             });
         if let Some((win_id, kind, w, h)) = hit_builtin {
             match kind {
                 BuiltinWindowKind::SystemSettings => {
-                    let mut panel = std::mem::take(&mut self.system_settings);
-                    let changed = panel.scroll_by(menu_delta, w, h, &self.settings_context());
-                    self.system_settings = panel;
-                    if changed {
-                        self.mark_settings_dirty();
-                        self.needs_redraw = true;
-                    }
+                    self.scroll_system_settings(
+                        w,
+                        h,
+                        event.amount(Axis::Vertical),
+                        event.amount_v120(Axis::Vertical),
+                    );
                 }
                 BuiltinWindowKind::ShortcutsGuide => {
                     let input_sc = self.keyboard_config.switch().label();
-                    if self.shortcuts_guide.scroll_by(menu_delta, h, &self.keybindings, input_sc) {
+                    if self
+                        .shortcuts_guide
+                        .scroll_by(menu_delta, h, &self.keybindings, input_sc)
+                    {
                         if let Some(win) = self.windows.iter_mut().find(|win| win.id == win_id) {
                             win.dirty = true;
                         }
@@ -2747,7 +3423,34 @@ impl FeatherCompositor {
         }
         self.forward_pointer_axis::<B>(event);
     }
-    fn forward_pointer_axis<B: InputBackend>(&mut self,event:B::PointerAxisEvent){
+
+    pub(crate) fn scroll_system_settings(
+        &mut self,
+        w: f32,
+        h: f32,
+        amount: Option<f64>,
+        v120: Option<f64>,
+    ) -> bool {
+        let delta = amount.unwrap_or_else(|| {
+            let delta = v120.unwrap_or(0.0);
+            if self.system_settings.page == crate::system_settings::Page::Displays {
+                // In a short display settings window one notch must not skip whole rows.
+                delta * 15.0 / 120.0
+            } else {
+                delta
+            }
+        });
+        let mut panel = std::mem::take(&mut self.system_settings);
+        let changed = panel.scroll_by(delta, w, h, &self.settings_context());
+        self.system_settings = panel;
+        if changed {
+            self.mark_settings_dirty();
+            self.needs_redraw = true;
+        }
+        changed
+    }
+
+    fn forward_pointer_axis<B: InputBackend>(&mut self, event: B::PointerAxisEvent) {
         let source = event.source();
         let horizontal_amount = event
             .amount(Axis::Horizontal)
